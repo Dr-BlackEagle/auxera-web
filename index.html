@@ -496,6 +496,20 @@ html,body{background:var(--bg)}
 @keyframes spFade{to{opacity:.8}}
 @keyframes spBar{from{height:4px}to{height:16px}}
 @media (prefers-reduced-motion:reduce){.splash path,.splash .word,.splash .tag,.splash .meter,.splash .meter i{animation:none;stroke-dashoffset:0;opacity:1;transform:none}}
+
+/* ---- desktop / web platform ---- */
+@media (min-width:1024px) and (pointer:fine){
+  #home > *{width:100%;max-width:980px;margin-left:auto;margin-right:auto}
+  .sheet{max-width:560px;margin-left:auto;margin-right:auto}
+}
+.dropov{position:fixed;inset:0;z-index:90;display:none;align-items:center;justify-content:center;background:rgba(11,12,16,.82);border:2px dashed var(--wave);border-radius:18px;margin:10px;pointer-events:none;font-size:18px;color:var(--text);gap:12px}
+.dropov.on{display:flex}
+.updbar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(16px + env(safe-area-inset-bottom));z-index:80;display:flex;align-items:center;gap:12px;padding:10px 12px 10px 16px;border-radius:14px;background:var(--raise2);border:1px solid var(--line2);box-shadow:0 8px 30px rgba(0,0,0,.45);font-size:13px}
+.updbar button{padding:7px 12px;border-radius:10px;background:var(--accent);color:#fff;font-weight:600}
+.updbar button.x{background:none;color:var(--muted);padding:7px}
+#hInstall{height:34px;padding:0 12px;border-radius:17px;border:1px solid var(--line2);font-size:13px;display:flex;align-items:center;gap:6px;margin-left:auto}
+#hInstall + #hSettings{margin-left:0}
+#hInstall.hide{display:none}
 </style>
 <style>body{-webkit-touch-callout:none}textarea,input,select{font-size:16px}</style>
 </head>
@@ -581,6 +595,7 @@ html,body{background:var(--bg)}
 <section id="home" class="screen">
   <div class="hhead">
     <div class="logo"><svg width="30" height="48" role="img" aria-label="Auxera logosu"><use href="#i-logo"/></svg><div><b>Auxera</b><small>Ses kayıt ve düzenleme stüdyosu</small></div></div>
+    <button class="hide" id="hInstall" title="Auxera'yı bilgisayara uygulama olarak yükle"><svg class="ic"><use href="#i-export"/></svg>Uygulamayı yükle</button>
     <button class="iconbtn" id="hSettings" aria-label="Ayarlar"><svg class="ic"><use href="#i-sliders"/></svg></button>
   </div>
   <div class="hactions">
@@ -2472,7 +2487,7 @@ function sheetExport(){
     <div id="xPreInfo"></div>
     <div class="row"><label>Dosya adı</label></div><input class="field" id="xName" maxlength="80" value="${esc(S.st.name)}">
     <div class="row"><label>Biçim</label></div>
-    <div class="seg" id="xFmt"><button data-v="wav16">WAV 16-bit</button><button data-v="wav24">WAV 24-bit</button><button data-v="mp3">MP3</button><button data-v="m4a">M4A (AAC)</button></div>
+    <div class="seg" id="xFmt"><button data-v="wav16">WAV 16-bit</button><button data-v="wav24">WAV 24-bit</button><button data-v="wav32f" title="WAV 32-bit kayan nokta (kayıpsız, kırpılmaz)">WAV 32f</button><button data-v="mp3">MP3</button><button data-v="m4a">M4A (AAC)</button></div>
     <div id="xKbRow"><div class="row"><label>Bit hızı</label></div><div class="seg" id="xKb"><button data-v="128">128</button><button data-v="192">192</button><button data-v="256">256</button><button data-v="320">320 kbps</button></div></div>
     <div class="row"><label>Örnekleme hızı</label></div>
     <div class="seg" id="xSr"><button data-v="0">Proje (${(S.sr/1000).toString().replace('.',',')} kHz)</button><button data-v="44100">44,1 kHz</button><button data-v="48000">48 kHz</button></div>
@@ -2659,6 +2674,55 @@ function showIntro(force){
   const done = ()=>{ el.remove(); S.settings.introDone = true; AX.setSettings(JSON.stringify({introDone:true})); };
   document.body.appendChild(el); render();
 }
+
+// =====================================================================================
+// web platform: drag & drop, "Open with" (installed app), install button, offline/update
+// =====================================================================================
+(function webPlatform(){
+  const AUDIO = /\.(wav|wave|bwf|rf64|mp3|m4a|mp4|aac|flac|ogg|oga|opus|aif|aiff|aifc|caf|webm)$/i;
+  const openFile = f=>{
+    if(!f) return;
+    if(!(AUDIO.test(f.name||'') || /^audio\//.test(f.type||''))){ toast('Ses dosyası değil: '+(f.name||'')); return; }
+    if(S.busy || rec){ toast('Önce kayıt ya da işlemin bitmesini bekleyin'); return; }
+    closeSheet(); closeMenu(); closeDialog();
+    runJob(AX.importBlob(f));
+  };
+  // drag & drop anywhere on the window
+  const ov = document.createElement('div'); ov.className='dropov'; ov.innerHTML = `${ic('folder')}Bırakın: ses dosyası açılır`; document.body.appendChild(ov);
+  let depth = 0;
+  const hasFiles = e=>e.dataTransfer && [...(e.dataTransfer.types||[])].includes('Files');
+  addEventListener('dragenter', e=>{ if(!hasFiles(e)) return; e.preventDefault(); depth++; ov.classList.add('on'); });
+  addEventListener('dragover', e=>{ if(!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect='copy'; });
+  addEventListener('dragleave', e=>{ if(!hasFiles(e)) return; if(--depth <= 0){ depth=0; ov.classList.remove('on'); } });
+  addEventListener('drop', e=>{ if(!hasFiles(e)) return; e.preventDefault(); depth=0; ov.classList.remove('on'); openFile(e.dataTransfer.files[0]); });
+  // installed app opened with a file (manifest file_handlers)
+  if('launchQueue' in window) window.launchQueue.setConsumer(async p=>{ if(p.files && p.files.length){ try{ openFile(await p.files[0].getFile()); }catch(e){} } });
+  // install button (Chrome/Edge desktop)
+  let deferred = null;
+  addEventListener('beforeinstallprompt', e=>{ e.preventDefault(); deferred = e; $('hInstall').classList.remove('hide'); });
+  addEventListener('appinstalled', ()=>{ deferred = null; $('hInstall').classList.add('hide'); toast('Auxera uygulama olarak yüklendi'); });
+  $('hInstall').onclick = async ()=>{ if(!deferred) return; deferred.prompt(); try{ await deferred.userChoice; }catch(e){} deferred = null; $('hInstall').classList.add('hide'); };
+  // service worker: offline use; a new release shows a bar, the page reloads only when the user says so
+  if('serviceWorker' in navigator && location.protocol !== 'file:'){
+    let reloading = false;
+    const offer = w=>{
+      if(!w || document.querySelector('.updbar')) return;
+      const b = document.createElement('div'); b.className='updbar'; b.setAttribute('role','status');
+      b.innerHTML = `<span>Yeni Auxera sürümü hazır.</span><button id="updGo">Yenile</button><button class="x" id="updX" aria-label="Sonra">${ic('x')}</button>`;
+      document.body.appendChild(b);
+      $('updX').onclick = ()=>b.remove();
+      $('updGo').onclick = ()=>{ if(rec || S.busy){ toast('Önce kayıt ya da işlemin bitmesini bekleyin'); return; } b.remove(); w.postMessage('skipWaiting'); };
+    };
+    navigator.serviceWorker.addEventListener('controllerchange', ()=>{ if(reloading || !hadController) return; reloading = true; location.reload(); });
+    const hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.register('sw.js').then(reg=>{
+      if(reg.waiting && navigator.serviceWorker.controller) offer(reg.waiting);
+      reg.addEventListener('updatefound', ()=>{ const w = reg.installing; if(!w) return;
+        w.addEventListener('statechange', ()=>{ if(w.state === 'installed' && navigator.serviceWorker.controller) offer(w); }); });
+      setInterval(()=>reg.update().catch(()=>{}), 60*60*1000);
+    }).catch(e=>console.warn('service worker', e));
+  }
+})();
 
 // =====================================================================================
 // boot

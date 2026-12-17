@@ -221,11 +221,32 @@ async function resample(x, sr, outSr, tick){
   return y;
 }
 
+/** Streaming version of resample() for long exports: reads [a,b) from reader r in blocks and hands the output to
+ *  sink(y, off, n) block by block. Identical samples to resample() (same core calls, same 64k blocks; samples
+ *  outside [a,b) count as zero). */
+async function resampleStream(r, a, b, sr, outSr, sink, tick){
+  const len = b - a;
+  if(sr === outSr){ const C = 1 << 16, y = new Float32Array(C); for(let pos = 0; pos < len; pos += C){ const k = Math.min(C, len - pos); r.read(a + pos, y, 0, k); sink(y, 0, k); if(tick) await tick(pos / len); } return len; }
+  const h = H(E), rs = E.axw_rs_new(sr, outSr, 0, len), n = E.axw_rs_length(rs), C = 1 << 16, sp = h.alloc(16);
+  try {
+    for(let pos = 0; pos < n; pos += C){
+      const k = Math.min(C, n - pos); E.axw_rs_span(rs, pos, k, sp); const [i0, i1] = h.f64(sp, 2);
+      const m = i1 - i0, tmp = new Float32Array(Math.max(1, m)), s0 = Math.max(0, i0), s1 = Math.min(len, i1);
+      if(s1 > s0) r.read(a + s0, tmp, s0 - i0, s1 - s0);
+      const ip = h.alloc(Math.max(1, m) * 4), op = h.alloc(k * 4); h.f32(ip, m).set(tmp.subarray(0, m));
+      E.axw_rs_run(rs, ip, i0, pos, k, op); const y = h.f32(op, k).slice(); h.free(ip, op);
+      sink(y, 0, k);
+      if(tick) await tick(pos / n);
+    }
+  } finally { h.free(sp); E.axw_rs_free(rs); }
+  return n;
+}
+
 window.AXCORE = {
   ready: (async () => {
     mod = await compile();
     E = (await WebAssembly.instantiate(mod, {})).exports;
-    Object.assign(D, {noiseProfile, noiseReduce, parallelNR, spectralRepair, spectralFill, healGap, declick, LoudMeter, loudness, gainLimit, Dehum, resample, spectrogramPar: spectrogram});
+    Object.assign(D, {noiseProfile, noiseReduce, parallelNR, spectralRepair, spectralFill, healGap, declick, LoudMeter, loudness, gainLimit, Dehum, resample, resampleStream, spectrogramPar: spectrogram});
     pool.start();
     return true;
   })(),

@@ -52,6 +52,65 @@ const ckey = (pid, src, i) => pid + ':' + src + ':' + String(i).padStart(6, '0')
 const crange = (pid, src) => src == null ? IDBKeyRange.bound(pid + ':', pid + ':~') : IDBKeyRange.bound(pid + ':' + src + ':', pid + ':' + src + ':~');
 
 // =====================================================================================
+// audio stores: OPFS (one file per source, written by opfs-worker.js) or IndexedDB (one record per chunk).
+// Project index (metas) always lives in IndexedDB 'proj'. New projects use OPFS when the browser has it;
+// older projects keep their IndexedDB chunks (meta.store tells which).
+// =====================================================================================
+const IDBS = {
+  kind: 'idb',
+  put(pid, writes){ return tx(['chunk'], 'readwrite', t => { const c = t.objectStore('chunk'); for(const [src, ci, buf] of writes) c.put(buf, ckey(pid, src, ci)); }); },
+  async load(pid, src, len){
+    const r = crange(pid, src);
+    const keys = await tx(['chunk'], 'readonly', t => rq(t.objectStore('chunk').getAllKeys(r)));
+    const vals = await tx(['chunk'], 'readonly', t => rq(t.objectStore('chunk').getAll(r)));
+    const chunks = [];
+    for(let i = 0; i < keys.length; i++){ const ci = +String(keys[i]).split(':')[2]; if(ci * CH < len) chunks[ci] = new Float32Array(vals[i]); }
+    return chunks;
+  },
+  remove(pid, src){ return tx(['chunk'], 'readwrite', t => { t.objectStore('chunk').delete(crange(pid, src)); }); },
+  async copy(pid, nid){
+    const keys = await tx(['chunk'], 'readonly', t => rq(t.objectStore('chunk').getAllKeys(crange(pid))));
+    for(const k of keys){
+      const v = await tx(['chunk'], 'readonly', t => rq(t.objectStore('chunk').get(k)));
+      await tx(['chunk'], 'readwrite', t => { t.objectStore('chunk').put(v, nid + String(k).slice(pid.length)); });
+    }
+  },
+};
+const OPFS = {
+  kind: 'opfs', w: null, seq: 0, jobs: new Map(), ok: false,
+  call(op, args, transfer){
+    return new Promise((res, rej) => { const id = ++this.seq; this.jobs.set(id, {res, rej}); this.w.postMessage(Object.assign({id, op}, args || {}), transfer || []); });
+  },
+  async init(){
+    try {
+      if(!navigator.storage || !navigator.storage.getDirectory || typeof Worker === 'undefined') return false;
+      this.w = new Worker('opfs-worker.js');
+      this.w.onmessage = ev => { const d = ev.data, j = this.jobs.get(d.id); if(!j) return; this.jobs.delete(d.id); if(d.ok) j.res(d.r); else j.rej(new Error(d.error)); };
+      this.w.onerror = e => { for(const j of this.jobs.values()) j.rej(new Error('Depo hatası')); this.jobs.clear(); };
+      // Safari < 15.2 / private windows: OPFS missing or without sync handles -> IndexedDB
+      await Promise.race([this.call('probe'), new Promise((_, rej) => setTimeout(() => rej(new Error('zaman aşımı')), 4000))]);
+      this.ok = true;
+    } catch(e){ this.ok = false; try { this.w && this.w.terminate(); } catch(e2){} this.w = null; }
+    return this.ok;
+  },
+  put(pid, writes){ return this.call('write', {pid, writes: writes.map(([src, ci, buf]) => [src, ci * CH * 4, buf])}, writes.map(w => w[2])); },
+  async load(pid, src, len){
+    const buf = await this.call('read', {pid, src, bytes: len * 4});
+    const chunks = []; if(!buf) return chunks;
+    const n = buf.byteLength >> 2;
+    for(let ci = 0; ci * CH < n; ci++){
+      if((ci + 1) * CH <= n) chunks[ci] = new Float32Array(buf, ci * CH * 4, CH);
+      else { const c = new Float32Array(CH); c.set(new Float32Array(buf, ci * CH * 4, n - ci * CH)); chunks[ci] = c; }
+    }
+    return chunks;
+  },
+  remove(pid, src){ return this.call('remove', {pid, src}); },
+  copy(pid, nid){ return this.call('copy', {pid, nid}); },
+};
+const storeOf = m => (m && m.store === 'opfs') ? OPFS : IDBS;
+const newStoreKind = () => OPFS.ok ? 'opfs' : 'idb';
+
+// =====================================================================================
 // settings (localStorage)
 // =====================================================================================
 const DEF = {sr:48000, src:'auto', dev:0, res:'float', ch:'mix', room:'off', autoNr:false, autoNrDb:10, inGain:0, lowCut:true, prep:true,
@@ -65,7 +124,7 @@ const saveSettings = () => { try { localStorage.setItem('ax_settings', J(setting
 // =====================================================================================
 class Source {
   constructor(id){ this.id = id; this.chunks = []; this.len = 0; this.pk = new Int16Array(512); this.nBlocks = 0;
-    this.bmn = 1e9; this.bmx = -1e9; this.bfill = 0; this.dirty = new Set(); }
+    this.bmn = 1e9; this.bmx = -1e9; this.bfill = 0; this.dirty = new Set(); this.loaded = true; }
   ensurePk(nb){ if(nb * 2 > this.pk.length){ const p = new Int16Array(Math.max(nb * 2, this.pk.length * 2)); p.set(this.pk); this.pk = p; } }
   append(f, off, n){
     off = off || 0; if(n == null) n = f.length - off;
@@ -227,7 +286,39 @@ class Project {
     this.script = ''; this.cues = []; this.marks = []; this.recSrc = -1; this.recA = -1; this.recB = -1;
     this.noise = null; this.noiseA = -1; this.noiseB = -1;
     this._edl = null; this.loaded = false; this.saveT = 0;
+    this.store = meta.store || 'idb'; this.loading = 0;
   }
+  // ---- memory: only sources the current timeline (or the clipboard / a running take) uses stay in RAM.
+  // Others (undo history, the original take after processing) are dropped once saved and read back on demand.
+  residentSet(){
+    const s = new Set(); for(const g of this.segs) s.add(g.src);
+    if(clip && clipProject === this.id) for(const g of clip) s.add(g.src);
+    if(this.recSrc >= 0) s.add(this.recSrc);
+    s.delete(SIL); return s;
+  }
+  needsLoad(){ for(const id of this.residentSet()){ const s = this.sources.get(id); if(s && !s.loaded) return true; } return false; }
+  async ensureResident(tick){
+    const need = [...this.residentSet()].map(id => this.sources.get(id)).filter(s => s && !s.loaded);
+    if(!need.length) return false;
+    this.loading++;
+    try {
+      let k = 0;
+      for(const s of need){
+        const chunks = await storeOf(this).load(this.id, s.id, s.len);
+        if(!s.loaded){ s.chunks = chunks; s.loaded = true; if(!s.nBlocks && s.len > 0) s.rebuildPeaks(); }
+        if(tick) await tick(++k / need.length);
+      }
+    } finally { this.loading--; }
+    this._edl = null;
+    return true;
+  }
+  trim(){
+    if(this.loading || (rec && cur === this)) return;
+    const keep = this.residentSet();
+    for(const s of this.sources.values())
+      if(!keep.has(s.id) && s.loaded && s.dirty.size === 0 && s.len > 0){ s.chunks = []; s.loaded = false; }
+  }
+  residentBytes(){ let b = 0; for(const s of this.sources.values()) if(s.loaded) b += s.chunks.length * CH * 4; return b; }
   edl(){ if(!this._edl) this._edl = new Edl(this.sources, this.segs, this.sr); return this._edl; }
   length(){ return this.edl().total; }
   newSource(){ const s = new Source(this.nextSrc++); this.sources.set(s.id, s); return s; }
@@ -334,23 +425,52 @@ class Project {
   meta(){
     const flat = l => l ? l.flatMap(g => [g.src, g.start, g.len, g.gain]) : null;
     const saveU = this.undo.slice(-MAX_SAVED_UNDO);
-    return {id:this.id, name:this.name, sr:this.sr, created:this.created, modified:this.modified, nextSrc:this.nextSrc,
+    return {id:this.id, name:this.name, sr:this.sr, created:this.created, modified:this.modified, nextSrc:this.nextSrc, store:this.store,
       segs:flat(this.segs), first:flat(this.first), undo:saveU.map(u => [u.label, flat(u.segs)]), redo:this.redo.slice(-MAX_SAVED_UNDO).map(u => [u.label, flat(u.segs)]),
       script:this.script, cues:this.cues, marks:this.marks, recSrc:this.recSrc, recA:this.recA, recB:this.recB,
       noise:this.noise ? Array.from(this.noise) : null, noiseA:this.noiseA, noiseB:this.noiseB, roomDb:this.roomDb,
       sources:[...this.sources.values()].map(s => [s.id, s.len]), len:this.length()};
   }
   saveSoon(){ clearTimeout(this.saveT); this.saveT = setTimeout(() => this.save(), 400); }
-  async save(){
-    clearTimeout(this.saveT);
-    const m = this.meta(); upsertMeta(m);
-    const writes = [];
-    for(const s of this.sources.values()) for(const ci of s.dirty){ if(s.chunks[ci]) writes.push([ckey(this.id, s.id, ci), s.chunks[ci].slice(0).buffer]); }
-    for(const s of this.sources.values()) s.dirty.clear();
-    try {
-      await tx(['proj', 'chunk'], 'readwrite', t => { t.objectStore('proj').put(m, this.id); const c = t.objectStore('chunk'); for(const [k, v] of writes) c.put(v, k); });
-    } catch(e){ console.error(e); emit('saved', {ok:false, error:'Kaydedilemedi: ' + (e && e.message || e)}); }
+  /** writes completed (full) dirty chunks only, without touching the index (long imports) */
+  async flushAudio(){
+    const list = [];
+    for(const s of this.sources.values()) for(const ci of [...s.dirty]) if(s.chunks[ci] && (ci + 1) * CH <= s.len){ list.push([s, ci]); s.dirty.delete(ci); }
+    for(let i = 0; i < list.length; i += 32)
+      await storeOf(this).put(this.id, list.slice(i, i + 32).map(([s, ci]) => [s.id, ci, s.chunks[ci].slice(0).buffer]));
   }
+  /** Saves are queued one after another (the index must never be overwritten by an older one); a save
+   *  requested while another waits joins it. Audio goes out in small batches so the page stays responsive. */
+  save(){
+    clearTimeout(this.saveT);
+    if(this.deleted) return Promise.resolve();
+    upsertMeta(this.meta());
+    if(this.saveQueued) return this.saveQueued;
+    const run = (this.saveChain || Promise.resolve()).then(() => { this.saveQueued = null; return this._save(); });
+    this.saveQueued = run; this.saveChain = run.catch(() => {});
+    return run;
+  }
+  async _save(){
+    if(this.deleted) return;
+    const m = this.meta(); upsertMeta(m);
+    const list = [];
+    for(const s of this.sources.values()){ for(const ci of s.dirty) list.push([s, ci]); s.dirty.clear(); }
+    try {
+      // audio first, then the index: after a crash the index never points past stored audio
+      for(let i = 0; i < list.length; i += 32){
+        const writes = [];
+        for(const [s, ci] of list.slice(i, i + 32)) if(s.chunks[ci]) writes.push([s.id, ci, s.chunks[ci].slice(0).buffer]);
+        if(writes.length) await storeOf(this).put(this.id, writes);
+      }
+      if(this.deleted){ storeOf(this).remove(this.id).catch(() => {}); return; }
+      await tx(['proj'], 'readwrite', t => { t.objectStore('proj').put(m, this.id); });
+      if(cur === this) this.trim();
+    } catch(e){
+      for(const [s, ci] of list) s.dirty.add(ci);   // try again with the next save
+      console.error(e); emit('saved', {ok:false, error:'Kaydedilemedi: ' + (e && e.message || e)});
+    }
+  }
+
 }
 function segsFrom(a){ const r = []; if(!a) return r; for(let i = 0; i + 3 < a.length; i += 4) r.push(seg(a[i], a[i+1], a[i+2], a[i+3])); return r; }
 const sameSegs = (x, y) => x.length === y.length && x.every((g, i) => g.src === y[i].src && g.start === y[i].start && g.len === y[i].len && g.gain === y[i].gain);
@@ -361,15 +481,16 @@ const sameSegs = (x, y) => x.length === y.length && x.every((g, i) => g.src === 
 const metas = new Map();   // id -> meta
 const pendingCopy = new Map();
 function upsertMeta(m){ metas.set(m.id, m); }
-function deleteChunks(pid, src){ tx(['chunk'], 'readwrite', t => { t.objectStore('chunk').delete(crange(pid, src)); }).catch(()=>{}); }
+function deleteChunks(pid, src){ const m = (cur && cur.id === pid) ? cur : metas.get(pid); Promise.resolve().then(() => storeOf(m).remove(pid, src)).catch(()=>{}); }
 
 let cur = null, clip = null, clipLen = 0, clipProject = null;
 let busy = false, cancel = false, busyLabel = '', progress = 0;
 let player = null, rec = null, keysOn = false;
 let lastExport = null;
-let storageEst = {usage:0, quota:0};
+let storageEst = {usage:0, quota:0}, persisted = false;
 function refreshStorage(){ try { navigator.storage && navigator.storage.estimate && navigator.storage.estimate().then(e => { storageEst = e || storageEst; }); } catch(e){} }
 
+const prog0 = async f => { progress = Math.max(0, Math.min(1, f)); await sleep0(); };
 async function loadProject(id){
   if(pendingCopy.has(id)) await pendingCopy.get(id);
   const m = metas.get(id); if(!m) throw new Error('Proje bulunamadı');
@@ -381,20 +502,14 @@ async function loadProject(id){
   p.script = m.script || ''; p.cues = m.cues || []; p.marks = m.marks || [];
   p.recSrc = m.recSrc == null ? -1 : m.recSrc; p.recA = m.recA; p.recB = m.recB;
   if(m.noise){ p.noise = Float32Array.from(m.noise); p.noiseA = m.noiseA; p.noiseB = m.noiseB; p.roomDb = m.roomDb; }
-  const lens = new Map((m.sources || []).map(x => [x[0], x[1]]));
-  const keys = await tx(['chunk'], 'readonly', t => rq(t.objectStore('chunk').getAllKeys(crange(id))));
-  const vals = await tx(['chunk'], 'readonly', t => rq(t.objectStore('chunk').getAll(crange(id))));
-  for(let i = 0; i < keys.length; i++){
-    const parts = String(keys[i]).split(':'), sid = +parts[1], ci = +parts[2];
-    let s = p.sources.get(sid); if(!s){ s = new Source(sid); p.sources.set(sid, s); }
-    s.chunks[ci] = new Float32Array(vals[i]);
+  // the index holds each source's length as of the last save (a recording saves every second);
+  // audio is read only for the sources the timeline uses, the rest on demand (undo, history)
+  for(const [sid, len] of (m.sources || [])){
+    const s = new Source(sid); s.len = Math.max(0, len); s.loaded = false; p.sources.set(sid, s);
+    if(p.nextSrc <= sid) p.nextSrc = sid + 1;
   }
-  for(const s of p.sources.values()){
-    // the index holds each source's length as of the last save (a recording saves every second)
-    const len = lens.has(s.id) ? lens.get(s.id) : s.chunks.length * CH;
-    s.len = Math.max(0, Math.min(len, s.chunks.length * CH)); s.rebuildPeaks();
-    if(p.nextSrc <= s.id) p.nextSrc = s.id + 1;
-  }
+  await p.ensureResident(f => prog0(f));
+  for(const s of p.sources.values()) if(s.loaded){ s.len = Math.min(s.len, s.chunks.length * CH); s.rebuildPeaks(); }
   // a recording that was interrupted (tab closed, crash): keep what reached storage
   if(p.recSrc >= 0){
     const s = p.sources.get(p.recSrc);
@@ -455,21 +570,50 @@ function levelAt(e, pos){
 // =====================================================================================
 // recording
 // =====================================================================================
-const WORKLET = `class Cap extends AudioWorkletProcessor{process(i){const c=i[0];if(c&&c.length){const a=c[0];let o;if(c.length>1){o=new Float32Array(a.length);for(let k=0;k<c.length;k++){const x=c[k];for(let j=0;j<a.length;j++)o[j]+=x[j]/c.length;}}else o=a.slice(0);this.port.postMessage({d:o,f:currentFrame},[o.buffer]);}return true;}}registerProcessor('cap',Cap);`;
+// Capture runs on the audio thread: picks the input channel (mix / left / right), collects ~21 ms blocks and posts
+// them with their frame number. Messages queue up while the page is busy, so nothing is dropped; a jump in the
+// frame counter (should never happen) is reported so the take keeps its timing (filled with silence).
+const WORKLET = `class Cap extends AudioWorkletProcessor{
+constructor(){super();this.ch='mix';this.b=new Float32Array(2048);this.n=0;this.f0=0;
+this.port.onmessage=e=>{if(e.data&&e.data.ch)this.ch=e.data.ch;};}
+flush(){if(this.n){const o=this.b.slice(0,this.n);this.port.postMessage({d:o,f:this.f0},[o.buffer]);this.n=0;}}
+process(i){const c=i[0];if(!c||!c.length)return true;const L=c[0].length,f=currentFrame;
+if(this.n&&(this.f0+this.n!==f||this.n+L>this.b.length))this.flush();if(!this.n)this.f0=f;
+const b=this.b,o=this.n,m=c.length,ch=this.ch;
+if(m===1||ch==='l'){b.set(c[0],o);}else if(ch==='r'){b.set(c[1],o);}
+else{for(let j=0;j<L;j++){let v=0;for(let k=0;k<m;k++)v+=c[k][j];b[o+j]=v/m;}}
+this.n+=L;if(this.n>=1024)this.flush();return true;}}
+registerProcessor('cap',Cap);`;
 const MIC = {stream:null, node:null, srcNode:null, sink:null, granted:false, devs:[], key:''};
 let workletReady = null;
 function biquadHP(f0, sr){ const w = 2*Math.PI*f0/sr, cs = Math.cos(w), al = Math.sin(w)/(2*Math.SQRT1_2), a0 = 1 + al;
   return {b0:(1+cs)/2/a0, b1:-(1+cs)/a0, b2:(1+cs)/2/a0, a1:-2*cs/a0, a2:(1-al)/a0, x1:0, x2:0, y1:0, y2:0}; }
 function bq(f, x){ const y = f.b0*x + f.b1*f.x1 + f.b2*f.x2 - f.a1*f.y1 - f.a2*f.y2; f.x2 = f.x1; f.x1 = x; f.y2 = f.y1; f.y1 = y; return y; }
+const supported = (() => { try { return navigator.mediaDevices.getSupportedConstraints() || {}; } catch(e){ return {}; } })();
+/** Voice-over capture: no echo cancellation, noise suppression or automatic gain (the browser's voice processing
+ *  pumps the room tone and colours the voice). Only the explicit "Ses tanıma" setting turns them on. */
 function micConstraints(){
-  const proc = settings.src === 'voice';
-  const c = {echoCancellation:proc, noiseSuppression:proc, autoGainControl:proc, channelCount:{ideal:1}};
-  const d = MIC.devs[(+settings.dev || 0) - 1]; if(d && d.deviceId) c.deviceId = {exact: d.deviceId};
+  const proc = settings.src === 'voice', stereo = settings.ch === 'l' || settings.ch === 'r';
+  const c = {echoCancellation:proc, noiseSuppression:proc, autoGainControl:proc, channelCount:{ideal: stereo ? 2 : 1}};
+  if(supported.voiceIsolation) c.voiceIsolation = proc;
+  if(supported.sampleRate) c.sampleRate = {ideal: +settings.sr || 48000};
+  if(supported.sampleSize) c.sampleSize = {ideal: 24};
+  const d = micDevice(); if(d && d.deviceId) c.deviceId = {exact: d.deviceId};
   return c;
 }
-async function refreshDevices(){
-  try { const l = await navigator.mediaDevices.enumerateDevices(); MIC.devs = l.filter(d => d.kind === 'audioinput' && d.deviceId !== 'default' && d.deviceId !== 'communications'); } catch(e){}
+/** chosen input: by its id (stable across plugging other devices), else by list position */
+function micDevice(){
+  if(!(+settings.dev)) return null;
+  return (settings.devId && MIC.devs.find(d => d.deviceId === settings.devId)) || MIC.devs[(+settings.dev || 0) - 1] || null;
 }
+async function refreshDevices(){
+  try {
+    const l = await navigator.mediaDevices.enumerateDevices();
+    MIC.devs = l.filter(d => d.kind === 'audioinput' && d.deviceId !== 'default' && d.deviceId !== 'communications');
+    if(+settings.dev && settings.devId){ const i = MIC.devs.findIndex(d => d.deviceId === settings.devId); if(i >= 0 && i + 1 !== +settings.dev){ settings.dev = i + 1; saveSettings(); } }
+  } catch(e){}
+}
+try { navigator.mediaDevices.addEventListener('devicechange', () => { refreshDevices().then(() => emit('devices', {n: MIC.devs.length})); }); } catch(e){}
 async function openMic(){
   const key = J(micConstraints());
   if(MIC.stream && MIC.key === key && MIC.stream.getAudioTracks().some(t => t.readyState === 'live')) return;
@@ -482,9 +626,10 @@ async function openMic(){
     if(!workletReady) workletReady = c.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], {type:'application/javascript'})));
     await workletReady;
     MIC.node = new AudioWorkletNode(c, 'cap', {numberOfInputs:1, numberOfOutputs:1, outputChannelCount:[1]});
+    MIC.worklet = true; MIC.node.port.postMessage({ch: settings.ch || 'mix'});
     MIC.node.port.onmessage = e => onMic(e.data.d, e.data.f);
   } else {
-    MIC.node = c.createScriptProcessor(2048, 1, 1);
+    MIC.worklet = false; MIC.node = c.createScriptProcessor(2048, 1, 1);
     MIC.node.onaudioprocess = e => onMic(new Float32Array(e.inputBuffer.getChannelData(0)), Math.round((e.playbackTime || c.currentTime) * c.sampleRate));
   }
   MIC.sink = c.createGain(); MIC.sink.gain.value = 0;
@@ -515,6 +660,13 @@ function onMic(f, frame){
   if(cal){ calInput(f, frame); return; }
   const r = rec; if(!r || r.done) return;
   const c = actx, p = cur;
+  // (the first moments are skipped: some inputs deliver a few empty blocks while they start)
+  if(MIC.worklet && r.nextFrame != null && frame > r.nextFrame && !r.testing && r.alignFrame == null && !r.paused && r.src.len > p.sr / 4){
+    const gap = Math.min(frame - r.nextFrame, c.sampleRate * 5); r.gaps = (r.gaps || 0) + gap;
+    console.warn('Auxera: ses girişinde ' + gap + ' örnek boşluk, ' + (r.src.len / p.sr).toFixed(3) + ' sn konumunda (sessizlikle dolduruldu)');
+    const z = new Float32Array(gap); if(c.sampleRate === p.sr) r.src.append(z, 0, gap);
+  }
+  r.nextFrame = frame + f.length;
   if(r.alignFrame != null && !r.testing){
     // punch-in: drop everything captured before the aligned start (counted on the audio clock)
     if(frame + f.length <= r.alignFrame){ meterOnly(r, f); return; }
@@ -584,6 +736,11 @@ function recStartImpl(mode, aD, bD, test){
   if(!punch && !test && (room === 'each' || (room === 'first' && !p.noise))){ r.roomSkip = Math.floor(0.3 * p.sr); r.roomLen = r.roomSkip + 3 * p.sr; }
   p.save();
   keepAwake(true);
+  if(actx && actx.sampleRate !== p.sr && !player){
+    // the project's rate differs from the running context (setting changed): restart the context at the
+    // project's rate so the browser converts in its own resampler instead of the linear fallback in onMic
+    closeMic(); try { actx.close(); } catch(e){} actx = null; workletReady = null;
+  }
   ctx();
   openMic().then(() => {
     if(rec !== r) return;
@@ -667,7 +824,10 @@ document.addEventListener('keydown', e => {
   }
   if(k){ e.preventDefault(); emit('key', {k}); }
 }, true);
-document.addEventListener('visibilitychange', () => { if(document.hidden && rec){ rec.left = true; finishRec(rec); } });
+const MOBILE = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform || ''));
+// Phones/tablets: the system silences the microphone of a hidden page, so the take is closed cleanly.
+// Desktop: recording keeps running while the user reads the script in another window or tab.
+document.addEventListener('visibilitychange', () => { if(document.hidden && rec && MOBILE){ rec.left = true; finishRec(rec); } });
 window.addEventListener('pagehide', () => { if(cur) cur.save(); });
 
 // =====================================================================================
@@ -675,7 +835,7 @@ window.addEventListener('pagehide', () => { if(cur) cur.save(); });
 // =====================================================================================
 class Cancelled extends Error {}
 const prog = async (f) => { progress = Math.max(0, Math.min(1, f)); if(cancel) throw new Cancelled(); await sleep0(); };
-function guard(){ if(!cur) return 'Proje açık değil'; if(rec) return 'Kayıt sürerken düzenleme yapılamaz'; if(busy) return 'Bir işlem sürüyor'; if(!cur.loaded) return 'Proje yükleniyor'; return null; }
+function guard(){ if(!cur) return 'Proje açık değil'; if(rec) return 'Kayıt sürerken düzenleme yapılamaz'; if(busy) return 'Bir işlem sürüyor'; if(!cur.loaded || cur.loading || cur.needsLoad()) return 'Proje yükleniyor'; return null; }
 function startJob(op, label, fn, noProject){
   if(!noProject){ const g = guard(); if(g) return err(g); }
   stopPlay();
@@ -692,7 +852,15 @@ function startJob(op, label, fn, noProject){
 }
 function range(a, b){ const len = cur.length(); return [Math.max(0, Math.min(len, Math.floor(Math.min(a, b)))), Math.max(0, Math.min(len, Math.floor(Math.max(a, b))))]; }
 function fullIfEmpty(a, b){ const r = range(a, b); return r[1] > r[0] ? r : [0, cur.length()]; }
-function done(extra){ cur.saveSoon(); return J(Object.assign(JSON.parse(state()), extra || {})); }
+function done(extra){ cur.saveSoon(); kickResident(); return J(Object.assign(JSON.parse(state()), extra || {})); }
+/** After undo / history jumps the timeline may use sources that were dropped from memory: read them back
+ *  (shown as a short job; editing and playback wait for it). */
+function kickResident(){
+  const p = cur; if(!p || !p.needsLoad() || busy) return;
+  busy = true; busyLabel = 'Ses yükleniyor'; progress = 0; cancel = false; emit('busy', {});
+  p.ensureResident(f => prog0(f)).then(() => { busy = false; emit('job', {op:'load', ok:true, state: cur === p ? JSON.parse(state()) : undefined}); })
+    .catch(e => { busy = false; emit('job', {op:'load', ok:false, error:'Ses yüklenemedi: ' + (e && e.message || e)}); });
+}
 async function scanPeak(e, a, b){ const buf = new Float32Array(1 << 15); let pk = 0; for(let p = a; p < b;){ const c = Math.min(buf.length, b - p); e.read(p, buf, 0, c); for(let i = 0; i < c; i++){ const v = Math.abs(buf[i]); if(v > pk) pk = v; } p += c; await prog((p - a) / Math.max(1, b - a)); } return pk; }
 async function frameEnergy(e, a, nf, H, withProg){
   const out = new Float32Array(nf), CHN = 4096, buf = new Float32Array(CHN * H);
@@ -762,6 +930,30 @@ function wav(x, sr, bits){
   else { for(let i = 0; i < n; i++){ const q = Math.round(Math.max(-1, Math.min(1, x[i])) * 8388607); v.setUint8(o, q & 255); v.setUint8(o+1, (q >> 8) & 255); v.setUint8(o+2, (q >> 16) & 255); o += 3; } }
   return new Blob([ab], {type:'audio/wav'});
 }
+/** WAV writer for long takes: the range is rendered, (re)sampled and converted block by block into small Blob
+ *  parts, so a 60-minute export never needs the whole take as one float array. bits: 16 (TPDF dither), 24, 32 (float). */
+async function wavStream(e, a, b, sr, outSr, bits){
+  const fl = bits === 32, bps = bits / 8, parts = [];
+  let seed = 22222, n = 0;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const sink = (y, off, k) => {
+    const ab = new ArrayBuffer(k * bps), v = new DataView(ab);
+    if(fl){ const f = new Float32Array(ab); f.set(y.subarray(off, off + k)); }
+    else if(bits === 16){ for(let i = 0; i < k; i++){ const d = (rnd() - rnd()); v.setInt16(i * 2, clip16(Math.max(-1, Math.min(1, y[off + i])) * 32767 + d), true); } }
+    else { for(let i = 0, o = 0; i < k; i++, o += 3){ const q = Math.round(Math.max(-1, Math.min(1, y[off + i])) * 8388607); v.setUint8(o, q & 255); v.setUint8(o+1, (q >> 8) & 255); v.setUint8(o+2, (q >> 16) & 255); } }
+    parts.push(ab); n += k;
+  };
+  await D.resampleStream(e, a, b, sr, outSr, sink, f => prog(0.95 * f));
+  const data = n * bps, hl = fl ? 58 : 44, h = new ArrayBuffer(hl), v = new DataView(h);
+  const t = (o, x) => { for(let i = 0; i < x.length; i++) v.setUint8(o + i, x.charCodeAt(i)); };
+  t(0, 'RIFF'); v.setUint32(4, hl - 8 + data, true); t(8, 'WAVE'); t(12, 'fmt ');
+  v.setUint32(16, fl ? 18 : 16, true); v.setUint16(20, fl ? 3 : 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, outSr, true); v.setUint32(28, outSr * bps, true); v.setUint16(32, bps, true); v.setUint16(34, bits, true);
+  let o = 36;
+  if(fl){ v.setUint16(36, 0, true); t(38, 'fact'); v.setUint32(42, 4, true); v.setUint32(46, n, true); o = 50; }
+  t(o, 'data'); v.setUint32(o + 4, data, true);
+  return new Blob([h, ...parts], {type:'audio/wav'});
+}
 async function mp3(x, sr, kbps){
   if(!window.lamejs) throw new Error('MP3 kodlayıcı yüklenemedi');
   const enc = new lamejs.Mp3Encoder(1, sr, kbps), parts = [], B = 1152 * 16, i16 = new Int16Array(B);
@@ -810,6 +1002,57 @@ async function decodeFile(file, sr){
   for(let c = 0; c < ch; c++){ const d = buf.getChannelData(c); for(let i = 0; i < n; i++) out[i] += d[i] / ch; }
   return {x: out, sr: buf.sampleRate};
 }
+/** RIFF/RF64 WAVE header: {sr, ch, bits, fmt (1 int / 3 float), align, data offset, data bytes} or null */
+async function wavProbe(file){
+  const rd = async (a, n) => new DataView(await file.slice(a, a + n).arrayBuffer());
+  const h = await rd(0, 12); if(h.byteLength < 12) return null;
+  const id = String.fromCharCode(h.getUint8(0), h.getUint8(1), h.getUint8(2), h.getUint8(3));
+  if((id !== 'RIFF' && id !== 'RF64') || h.getUint32(8, false) !== 0x57415645) return null;   // 'WAVE'
+  let pos = 12, fmt = null, ds64 = 0;
+  while(pos + 8 <= file.size){
+    const c = await rd(pos, 8), cid = String.fromCharCode(c.getUint8(0), c.getUint8(1), c.getUint8(2), c.getUint8(3)), size = c.getUint32(4, true);
+    if(cid === 'ds64'){ const d = await rd(pos + 8, 28); ds64 = d.getUint32(16, true) + d.getUint32(20, true) * 4294967296; }
+    else if(cid === 'fmt '){
+      const f = await rd(pos + 8, Math.min(size, 40));
+      let tag = f.getUint16(0, true); if(tag === 0xFFFE && size >= 26) tag = f.getUint16(24, true);
+      fmt = {tag, ch: f.getUint16(2, true), sr: f.getUint32(4, true), align: f.getUint16(12, true), bits: f.getUint16(14, true)};
+    } else if(cid === 'data'){
+      if(!fmt) return null;
+      const ok = (fmt.tag === 1 && [8, 16, 24, 32].includes(fmt.bits)) || (fmt.tag === 3 && (fmt.bits === 32 || fmt.bits === 64));
+      if(!ok || !fmt.ch || !fmt.sr || fmt.align !== fmt.ch * fmt.bits / 8) return null;
+      let bytes = (id === 'RF64' && size === 0xFFFFFFFF) ? ds64 : size;
+      bytes = Math.min(bytes || Infinity, file.size - (pos + 8));
+      return Object.assign(fmt, {off: pos + 8, bytes: bytes - bytes % fmt.align});
+    }
+    pos += 8 + size + (size & 1);
+  }
+  return null;
+}
+/** Streams the WAV data as mono float (channels averaged, like the decoder path) to emit(x, n). */
+async function wavRead(file, w, emit, tick, checkpoint){
+  const frames = Math.floor(w.bytes / w.align), F = 1 << 18, out = new Float32Array(F), bps = w.bits / 8;
+  let lastSave = performance.now();
+  for(let f0 = 0; f0 < frames; f0 += F){
+    const n = Math.min(F, frames - f0), v = new DataView(await file.slice(w.off + f0 * w.align, w.off + (f0 + n) * w.align).arrayBuffer());
+    for(let i = 0; i < n; i++){
+      let acc = 0;
+      for(let c = 0, o = i * w.align; c < w.ch; c++, o += bps){
+        let x;
+        if(w.tag === 3) x = w.bits === 32 ? v.getFloat32(o, true) : v.getFloat64(o, true);
+        else if(w.bits === 16) x = v.getInt16(o, true) / 32768;
+        else if(w.bits === 24){ const q = v.getUint8(o) | (v.getUint8(o + 1) << 8) | (v.getInt8(o + 2) << 16); x = q / 8388608; }
+        else if(w.bits === 32) x = v.getInt32(o, true) / 2147483648;
+        else x = (v.getUint8(o) - 128) / 128;
+        acc += x;
+      }
+      out[i] = w.ch === 1 ? acc : acc / w.ch;
+    }
+    emit(out, n);
+    await tick((f0 + n) / frames);
+    // long files: write what we have every few seconds so memory holds only the take, not a backlog
+    if(checkpoint && performance.now() - lastSave > 4000){ lastSave = performance.now(); await checkpoint(); }
+  }
+}
 function decodeText(buf){
   let off = 0; const u = new Uint8Array(buf);
   if(u[0] === 0xEF && u[1] === 0xBB && u[2] === 0xBF) off = 3;
@@ -825,7 +1068,10 @@ let specLatest = 0;
 const AX = window.AX = {
   // ---- settings / platform ----
   settings: () => J(settings),
-  setSettings: j => { try { Object.assign(settings, JSON.parse(j)); saveSettings(); } catch(e){} },
+  setSettings: j => { try { const o = JSON.parse(j); Object.assign(settings, o);
+    if('dev' in o){ const d = MIC.devs[(+o.dev || 0) - 1]; settings.devId = d ? d.deviceId : ''; }
+    if('ch' in o && MIC.node && MIC.node.port) MIC.node.port.postMessage({ch: settings.ch || 'mix'});
+    saveSettings(); } catch(e){} },
   resetSettings: () => { const intro = !!settings.introDone; settings = Object.assign({}, DEF, {introDone:intro}); saveSettings(); return J(settings); },
   busy: () => busy,
   version: () => "web 0.5.2",
@@ -843,7 +1089,7 @@ const AX = window.AX = {
   create: name => {
     closeProject();
     const id = 'p' + Date.now();
-    const p = new Project({id, name: (name && name.trim()) || 'Yeni kayıt', sr: +settings.sr || 48000});
+    const p = new Project({id, name: (name && name.trim()) || 'Yeni kayıt', sr: +settings.sr || 48000, store: newStoreKind()});
     p.loaded = true; cur = p; p.save();
     return state();
   },
@@ -867,9 +1113,10 @@ const AX = window.AX = {
     return J({ok:true});
   },
   remove: id => {
-    if(cur && cur.id === id){ stopPlay(); clearTimeout(cur.saveT); cur = null; }
-    metas.delete(id);
-    tx(['proj', 'chunk'], 'readwrite', t => { t.objectStore('proj').delete(id); t.objectStore('chunk').delete(crange(id)); }).then(refreshStorage);
+    if(cur && cur.id === id){ stopPlay(); clearTimeout(cur.saveT); cur.deleted = true; cur = null; }
+    const m = metas.get(id); metas.delete(id);
+    tx(['proj', 'chunk'], 'readwrite', t => { t.objectStore('proj').delete(id); t.objectStore('chunk').delete(crange(id)); })
+      .then(() => m && m.store === 'opfs' ? OPFS.remove(id) : null).catch(e => console.error(e)).then(refreshStorage);
     return J({ok:true});
   },
   duplicate: id => {
@@ -879,32 +1126,41 @@ const AX = window.AX = {
     const nid = 'p' + Date.now(), nm = JSON.parse(J(m)); nm.id = nid; nm.name = m.name + ' (kopya)'; nm.modified = nm.created = Date.now();
     metas.set(nid, nm);
     const job = save.then(async () => {
-      const keys = await tx(['chunk'], 'readonly', t => rq(t.objectStore('chunk').getAllKeys(crange(id))));
-      for(const k of keys){
-        const v = await tx(['chunk'], 'readonly', t => rq(t.objectStore('chunk').get(k)));
-        await tx(['chunk'], 'readwrite', t => { t.objectStore('chunk').put(v, nid + String(k).slice(id.length)); });
-      }
+      await storeOf(m).copy(id, nid);
       await tx(['proj'], 'readwrite', t => { t.objectStore('proj').put(nm, nid); });
     }).finally(() => pendingCopy.delete(nid));
     pendingCopy.set(nid, job);
     return J({ok:true});
   },
   state,
-  importFile: () => filePicker('audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg,.opus,.aif,.aiff,.caf', file => {
-    if(busy) return; closeProject();
-    startJob('import', 'Dosya içe aktarılıyor', async () => {
-      await prog(0.05);
-      const d = await decodeFile(file, +settings.sr || 48000);
-      const id = 'p' + Date.now();
-      const p = new Project({id, name: file.name.replace(/\.[A-Za-z0-9]{2,5}$/, '') || 'İçe aktarılan', sr: d.sr});
-      const s = p.newSource();
-      for(let o = 0; o < d.x.length; o += 1 << 18){ s.append(d.x, o, Math.min(1 << 18, d.x.length - o)); await prog(0.1 + 0.8 * o / d.x.length); }
+  importFile: () => filePicker('audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg,.opus,.aif,.aiff,.caf', file => AX.importBlob(file)),
+  /** import a File (picker, drag and drop, "Open with" from the desktop) */
+  importBlob: file => {
+    if(busy || rec || !file) return err('Şu an dosya açılamaz');
+    closeProject();
+    setTimeout(() => emit('busy', {}), 0);
+    return startJob('import', 'Dosya içe aktarılıyor', async () => {
+      await prog(0.02);
+      const id = 'p' + Date.now(), name = (file.name || '').replace(/\.[A-Za-z0-9]{2,5}$/, '') || 'İçe aktarılan';
+      const info = await wavProbe(file).catch(() => null);
+      let p, s;
+      if(info){
+        // WAV/RF64/BWF: read straight from the file in blocks at its own rate (no decode of the whole file)
+        p = new Project({id, name, sr: info.sr, store: newStoreKind()}); s = p.newSource();
+        try { await wavRead(file, info, (x, n) => s.append(x, 0, n), f => prog(0.02 + 0.9 * f), () => p.flushAudio()); }
+        catch(e){ storeOf(p).remove(id).catch(() => {}); throw e; }
+      } else {
+        const d = await decodeFile(file, +settings.sr || 48000);
+        p = new Project({id, name, sr: d.sr, store: newStoreKind()}); s = p.newSource();
+        for(let o = 0; o < d.x.length; o += 1 << 18){ s.append(d.x, o, Math.min(1 << 18, d.x.length - o)); await prog(0.1 + 0.8 * o / d.x.length); if((o >> 18) % 32 === 31) await p.flushAudio(); }
+      }
       s.finish();
+      if(s.len <= 0) throw new Error('Dosyada ses yok');
       p.segs = [seg(s.id, 0, s.len, 1)]; p.first = p.segs; p.loaded = true;
       await p.save(); cur = p; refreshStorage();
       return {id};
     }, true);
-  }),
+  },
   // ---- waveform data ----
   peaks: (start, spp, cols) => cur ? b64i16(cur.edl().peaks(start, Math.max(1e-3, spp), Math.min(cols, 8192))) : '',
   samples: (start, n) => {
@@ -926,6 +1182,7 @@ const AX = window.AX = {
   play: (from, to) => {
     stopPlay();
     const p = cur; if(!p || rec) return err('Şu an çalınamaz');
+    if(!p.loaded || p.loading || p.needsLoad()){ kickResident(); return err('Ses yükleniyor, birazdan tekrar deneyin'); }
     const len = p.length(), a = Math.max(0, Math.floor(from)), b = to <= 0 ? len : Math.min(len, Math.floor(to));
     if(a >= b) return err('Çalınacak ses yok');
     const pl = player = new Player(p.edl(), p.sr, a, b, who => { if(player === who){ player = null; emit('play', {end:true}); } });
@@ -951,7 +1208,7 @@ const AX = window.AX = {
     const free = Math.max(0, (storageEst.quota || 0) - (storageEst.usage || 0));
     return J({on:true, t:r.src.len, lvl:r.level, rms:r.rms, clip:r.clipped, paused:r.paused, pre:r.discard > 0 || r.alignFrame != null, started:r.started,
       blocks:r.src.nBlocks, srcMode: settings.src === 'voice' ? 'voice' : 'unprocessed', ext:false, fmt:'32-bit float',
-      room: r.roomLen > 0 && !r.roomDone, roomLen:r.roomLen, roomPos:r.roomFill, test:r.testing, roomDb: r.roomDone ? r.roomDb : -999, free: free || 5e9, bytesPerSec: cur.sr * 4, low:false});
+      room: r.roomLen > 0 && !r.roomDone, roomLen:r.roomLen, roomPos:r.roomFill, test:r.testing, gaps:r.gaps || 0, roomDb: r.roomDone ? r.roomDb : -999, free: free || 5e9, bytesPerSec: cur.sr * 4, low:false});
   },
   recPeaks: from => {
     const r = rec; if(!r) return '';
@@ -1285,7 +1542,8 @@ const AX = window.AX = {
   storage: () => {
     refreshStorage();
     const o = {free: Math.max(0, (storageEst.quota || 0) - (storageEst.usage || 0)), used: storageEst.usage || 0};
-    if(cur){ const r = cur.reclaimable(); o.project = cur.bytes(); o.reclaim = r[0]; o.reclaimAll = r[1]; o.hasOrig = !!cur.first; }
+    o.store = OPFS.ok ? 'opfs' : 'idb'; o.persisted = persisted;
+    if(cur){ const r = cur.reclaimable(); o.project = cur.bytes(); o.mem = cur.residentBytes(); o.reclaim = r[0]; o.reclaimAll = r[1]; o.hasOrig = !!cur.first; }
     return J(o);
   },
   clearHistory: keep => {
@@ -1300,6 +1558,11 @@ const AX = window.AX = {
     const r = fullIfEmpty(o.a || 0, o.b || 0); if(r[1] <= r[0]) return err('Dışa aktarılacak ses yok');
     return startJob('export', 'Dışa aktarılıyor', async () => {
       const fmt = o.fmt || 'wav16', name = safeName(o.name || cur.name), outSr = +o.outSr > 0 ? +o.outSr : cur.sr;
+      if(/^wav/.test(fmt)){
+        const blob = await wavStream(cur.edl(), r[0], r[1], cur.sr, outSr, fmt === 'wav32f' ? 32 : fmt === 'wav24' ? 24 : 16);
+        lastExport = {blob, name: name + '.wav', mime: blob.type};
+        return {name: lastExport.name, bytes: blob.size, mime: blob.type};
+      }
       let x = await renderRange(cur.edl(), r[0], r[1]);
       x = await resample(x, cur.sr, outSr); await prog(0.4);
       let blob, ext;
@@ -1312,6 +1575,20 @@ const AX = window.AX = {
   },
   saveExport: () => {
     const f = lastExport; if(!f){ emit('saved', {ok:false, error:'Önce dışa aktarın'}); return; }
+    // desktop Chrome/Edge: real "Save as" dialog (folder + name); must be called inside the click
+    if(window.showSaveFilePicker && !MOBILE){
+      const ext = f.name.slice(f.name.lastIndexOf('.'));
+      let picker;
+      try { picker = window.showSaveFilePicker({suggestedName: f.name, id: 'auxera-export', types: [{description: ext.slice(1).toUpperCase() + ' ses', accept: {[f.mime]: [ext]}}]}); }
+      catch(e){ picker = Promise.reject(e); }
+      picker.then(async h => { const w = await h.createWritable(); await w.write(f.blob); await w.close(); emit('saved', {ok:true, name:h.name}); })
+        .catch(e => { if(e && e.name === 'AbortError') return; AX.downloadExport(); });
+      return;
+    }
+    AX.downloadExport();
+  },
+  downloadExport: () => {
+    const f = lastExport; if(!f) return;
     const a = document.createElement('a'); a.href = URL.createObjectURL(f.blob); a.download = f.name; document.body.appendChild(a); a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 8000);
     emit('saved', {ok:true, name:f.name});
@@ -1328,7 +1605,7 @@ const AX = window.AX = {
 // boot: load the project index, then start the UI
 // =====================================================================================
 AX.ready = (async () => {
-  await window.AXCORE.ready;   // C core (WebAssembly) + worker pool
+  await Promise.all([window.AXCORE.ready, OPFS.init()]);   // C core (WebAssembly) + worker pool; audio store
   try {
     const all = await tx(['proj'], 'readonly', t => rq(t.objectStore('proj').getAll()));
     for(const m of all) if(m && m.id) metas.set(m.id, m);
@@ -1336,5 +1613,6 @@ AX.ready = (async () => {
   refreshStorage();
   try { if(navigator.permissions && navigator.permissions.query){ const s = await navigator.permissions.query({name:'microphone'}); if(s.state === 'granted'){ MIC.granted = true; refreshDevices(); } } } catch(e){}
   try { if(navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch(e){}
+  try { persisted = navigator.storage && navigator.storage.persisted ? await navigator.storage.persisted() : false; } catch(e){}
 })();
 })();
