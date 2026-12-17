@@ -52,6 +52,65 @@ const ckey = (pid, src, i) => pid + ':' + src + ':' + String(i).padStart(6, '0')
 const crange = (pid, src) => src == null ? IDBKeyRange.bound(pid + ':', pid + ':~') : IDBKeyRange.bound(pid + ':' + src + ':', pid + ':' + src + ':~');
 
 // =====================================================================================
+// audio stores: OPFS (one file per source, written by opfs-worker.js) or IndexedDB (one record per chunk).
+// Project index (metas) always lives in IndexedDB 'proj'. New projects use OPFS when the browser has it;
+// older projects keep their IndexedDB chunks (meta.store tells which).
+// =====================================================================================
+const IDBS = {
+  kind: 'idb',
+  put(pid, writes){ return tx(['chunk'], 'readwrite', t => { const c = t.objectStore('chunk'); for(const [src, ci, buf] of writes) c.put(buf, ckey(pid, src, ci)); }); },
+  async load(pid, src, len){
+    const r = crange(pid, src);
+    const keys = await tx(['chunk'], 'readonly', t => rq(t.objectStore('chunk').getAllKeys(r)));
+    const vals = await tx(['chunk'], 'readonly', t => rq(t.objectStore('chunk').getAll(r)));
+    const chunks = [];
+    for(let i = 0; i < keys.length; i++){ const ci = +String(keys[i]).split(':')[2]; if(ci * CH < len) chunks[ci] = new Float32Array(vals[i]); }
+    return chunks;
+  },
+  remove(pid, src){ return tx(['chunk'], 'readwrite', t => { t.objectStore('chunk').delete(crange(pid, src)); }); },
+  async copy(pid, nid){
+    const keys = await tx(['chunk'], 'readonly', t => rq(t.objectStore('chunk').getAllKeys(crange(pid))));
+    for(const k of keys){
+      const v = await tx(['chunk'], 'readonly', t => rq(t.objectStore('chunk').get(k)));
+      await tx(['chunk'], 'readwrite', t => { t.objectStore('chunk').put(v, nid + String(k).slice(pid.length)); });
+    }
+  },
+};
+const OPFS = {
+  kind: 'opfs', w: null, seq: 0, jobs: new Map(), ok: false,
+  call(op, args, transfer){
+    return new Promise((res, rej) => { const id = ++this.seq; this.jobs.set(id, {res, rej}); this.w.postMessage(Object.assign({id, op}, args || {}), transfer || []); });
+  },
+  async init(){
+    try {
+      if(!navigator.storage || !navigator.storage.getDirectory || typeof Worker === 'undefined') return false;
+      this.w = new Worker('opfs-worker.js');
+      this.w.onmessage = ev => { const d = ev.data, j = this.jobs.get(d.id); if(!j) return; this.jobs.delete(d.id); if(d.ok) j.res(d.r); else j.rej(new Error(d.error)); };
+      this.w.onerror = e => { for(const j of this.jobs.values()) j.rej(new Error('Depo hatası')); this.jobs.clear(); };
+      // Safari < 15.2 / private windows: OPFS missing or without sync handles -> IndexedDB
+      await Promise.race([this.call('probe'), new Promise((_, rej) => setTimeout(() => rej(new Error('zaman aşımı')), 4000))]);
+      this.ok = true;
+    } catch(e){ this.ok = false; try { this.w && this.w.terminate(); } catch(e2){} this.w = null; }
+    return this.ok;
+  },
+  put(pid, writes){ return this.call('write', {pid, writes: writes.map(([src, ci, buf]) => [src, ci * CH * 4, buf])}, writes.map(w => w[2])); },
+  async load(pid, src, len){
+    const buf = await this.call('read', {pid, src, bytes: len * 4});
+    const chunks = []; if(!buf) return chunks;
+    const n = buf.byteLength >> 2;
+    for(let ci = 0; ci * CH < n; ci++){
+      if((ci + 1) * CH <= n) chunks[ci] = new Float32Array(buf, ci * CH * 4, CH);
+      else { const c = new Float32Array(CH); c.set(new Float32Array(buf, ci * CH * 4, n - ci * CH)); chunks[ci] = c; }
+    }
+    return chunks;
+  },
+  remove(pid, src){ return this.call('remove', {pid, src}); },
+  copy(pid, nid){ return this.call('copy', {pid, nid}); },
+};
+const storeOf = m => (m && m.store === 'opfs') ? OPFS : IDBS;
+const newStoreKind = () => OPFS.ok ? 'opfs' : 'idb';
+
+// =====================================================================================
 // settings (localStorage)
 // =====================================================================================
 const DEF = {sr:48000, src:'auto', dev:0, res:'float', ch:'mix', room:'off', autoNr:false, autoNrDb:10, inGain:0, lowCut:true, prep:true,
@@ -65,7 +124,7 @@ const saveSettings = () => { try { localStorage.setItem('ax_settings', J(setting
 // =====================================================================================
 class Source {
   constructor(id){ this.id = id; this.chunks = []; this.len = 0; this.pk = new Int16Array(512); this.nBlocks = 0;
-    this.bmn = 1e9; this.bmx = -1e9; this.bfill = 0; this.dirty = new Set(); }
+    this.bmn = 1e9; this.bmx = -1e9; this.bfill = 0; this.dirty = new Set(); this.loaded = true; }
   ensurePk(nb){ if(nb * 2 > this.pk.length){ const p = new Int16Array(Math.max(nb * 2, this.pk.length * 2)); p.set(this.pk); this.pk = p; } }
   append(f, off, n){
     off = off || 0; if(n == null) n = f.length - off;
@@ -227,7 +286,39 @@ class Project {
     this.script = ''; this.cues = []; this.marks = []; this.recSrc = -1; this.recA = -1; this.recB = -1;
     this.noise = null; this.noiseA = -1; this.noiseB = -1;
     this._edl = null; this.loaded = false; this.saveT = 0;
+    this.store = meta.store || 'idb'; this.loading = 0;
   }
+  // ---- memory: only sources the current timeline (or the clipboard / a running take) uses stay in RAM.
+  // Others (undo history, the original take after processing) are dropped once saved and read back on demand.
+  residentSet(){
+    const s = new Set(); for(const g of this.segs) s.add(g.src);
+    if(clip && clipProject === this.id) for(const g of clip) s.add(g.src);
+    if(this.recSrc >= 0) s.add(this.recSrc);
+    s.delete(SIL); return s;
+  }
+  needsLoad(){ for(const id of this.residentSet()){ const s = this.sources.get(id); if(s && !s.loaded) return true; } return false; }
+  async ensureResident(tick){
+    const need = [...this.residentSet()].map(id => this.sources.get(id)).filter(s => s && !s.loaded);
+    if(!need.length) return false;
+    this.loading++;
+    try {
+      let k = 0;
+      for(const s of need){
+        const chunks = await storeOf(this).load(this.id, s.id, s.len);
+        if(!s.loaded){ s.chunks = chunks; s.loaded = true; if(!s.nBlocks && s.len > 0) s.rebuildPeaks(); }
+        if(tick) await tick(++k / need.length);
+      }
+    } finally { this.loading--; }
+    this._edl = null;
+    return true;
+  }
+  trim(){
+    if(this.loading || (rec && cur === this)) return;
+    const keep = this.residentSet();
+    for(const s of this.sources.values())
+      if(!keep.has(s.id) && s.loaded && s.dirty.size === 0 && s.len > 0){ s.chunks = []; s.loaded = false; }
+  }
+  residentBytes(){ let b = 0; for(const s of this.sources.values()) if(s.loaded) b += s.chunks.length * CH * 4; return b; }
   edl(){ if(!this._edl) this._edl = new Edl(this.sources, this.segs, this.sr); return this._edl; }
   length(){ return this.edl().total; }
   newSource(){ const s = new Source(this.nextSrc++); this.sources.set(s.id, s); return s; }
@@ -334,23 +425,52 @@ class Project {
   meta(){
     const flat = l => l ? l.flatMap(g => [g.src, g.start, g.len, g.gain]) : null;
     const saveU = this.undo.slice(-MAX_SAVED_UNDO);
-    return {id:this.id, name:this.name, sr:this.sr, created:this.created, modified:this.modified, nextSrc:this.nextSrc,
+    return {id:this.id, name:this.name, sr:this.sr, created:this.created, modified:this.modified, nextSrc:this.nextSrc, store:this.store,
       segs:flat(this.segs), first:flat(this.first), undo:saveU.map(u => [u.label, flat(u.segs)]), redo:this.redo.slice(-MAX_SAVED_UNDO).map(u => [u.label, flat(u.segs)]),
       script:this.script, cues:this.cues, marks:this.marks, recSrc:this.recSrc, recA:this.recA, recB:this.recB,
       noise:this.noise ? Array.from(this.noise) : null, noiseA:this.noiseA, noiseB:this.noiseB, roomDb:this.roomDb,
       sources:[...this.sources.values()].map(s => [s.id, s.len]), len:this.length()};
   }
   saveSoon(){ clearTimeout(this.saveT); this.saveT = setTimeout(() => this.save(), 400); }
-  async save(){
-    clearTimeout(this.saveT);
-    const m = this.meta(); upsertMeta(m);
-    const writes = [];
-    for(const s of this.sources.values()) for(const ci of s.dirty){ if(s.chunks[ci]) writes.push([ckey(this.id, s.id, ci), s.chunks[ci].slice(0).buffer]); }
-    for(const s of this.sources.values()) s.dirty.clear();
-    try {
-      await tx(['proj', 'chunk'], 'readwrite', t => { t.objectStore('proj').put(m, this.id); const c = t.objectStore('chunk'); for(const [k, v] of writes) c.put(v, k); });
-    } catch(e){ console.error(e); emit('saved', {ok:false, error:'Kaydedilemedi: ' + (e && e.message || e)}); }
+  /** writes completed (full) dirty chunks only, without touching the index (long imports) */
+  async flushAudio(){
+    const list = [];
+    for(const s of this.sources.values()) for(const ci of [...s.dirty]) if(s.chunks[ci] && (ci + 1) * CH <= s.len){ list.push([s, ci]); s.dirty.delete(ci); }
+    for(let i = 0; i < list.length; i += 32)
+      await storeOf(this).put(this.id, list.slice(i, i + 32).map(([s, ci]) => [s.id, ci, s.chunks[ci].slice(0).buffer]));
   }
+  /** Saves are queued one after another (the index must never be overwritten by an older one); a save
+   *  requested while another waits joins it. Audio goes out in small batches so the page stays responsive. */
+  save(){
+    clearTimeout(this.saveT);
+    if(this.deleted) return Promise.resolve();
+    upsertMeta(this.meta());
+    if(this.saveQueued) return this.saveQueued;
+    const run = (this.saveChain || Promise.resolve()).then(() => { this.saveQueued = null; return this._save(); });
+    this.saveQueued = run; this.saveChain = run.catch(() => {});
+    return run;
+  }
+  async _save(){
+    if(this.deleted) return;
+    const m = this.meta(); upsertMeta(m);
+    const list = [];
+    for(const s of this.sources.values()){ for(const ci of s.dirty) list.push([s, ci]); s.dirty.clear(); }
+    try {
+      // audio first, then the index: after a crash the index never points past stored audio
+      for(let i = 0; i < list.length; i += 32){
+        const writes = [];
+        for(const [s, ci] of list.slice(i, i + 32)) if(s.chunks[ci]) writes.push([s.id, ci, s.chunks[ci].slice(0).buffer]);
+        if(writes.length) await storeOf(this).put(this.id, writes);
+      }
+      if(this.deleted){ storeOf(this).remove(this.id).catch(() => {}); return; }
+      await tx(['proj'], 'readwrite', t => { t.objectStore('proj').put(m, this.id); });
+      if(cur === this) this.trim();
+    } catch(e){
+      for(const [s, ci] of list) s.dirty.add(ci);   // try again with the next save
+      console.error(e); emit('saved', {ok:false, error:'Kaydedilemedi: ' + (e && e.message || e)});
+    }
+  }
+
 }
 function segsFrom(a){ const r = []; if(!a) return r; for(let i = 0; i + 3 < a.length; i += 4) r.push(seg(a[i], a[i+1], a[i+2], a[i+3])); return r; }
 const sameSegs = (x, y) => x.length === y.length && x.every((g, i) => g.src === y[i].src && g.start === y[i].start && g.len === y[i].len && g.gain === y[i].gain);
@@ -361,15 +481,16 @@ const sameSegs = (x, y) => x.length === y.length && x.every((g, i) => g.src === 
 const metas = new Map();   // id -> meta
 const pendingCopy = new Map();
 function upsertMeta(m){ metas.set(m.id, m); }
-function deleteChunks(pid, src){ tx(['chunk'], 'readwrite', t => { t.objectStore('chunk').delete(crange(pid, src)); }).catch(()=>{}); }
+function deleteChunks(pid, src){ const m = (cur && cur.id === pid) ? cur : metas.get(pid); Promise.resolve().then(() => storeOf(m).remove(pid, src)).catch(()=>{}); }
 
 let cur = null, clip = null, clipLen = 0, clipProject = null;
 let busy = false, cancel = false, busyLabel = '', progress = 0;
 let player = null, rec = null, keysOn = false;
 let lastExport = null;
-let storageEst = {usage:0, quota:0};
+let storageEst = {usage:0, quota:0}, persisted = false;
 function refreshStorage(){ try { navigator.storage && navigator.storage.estimate && navigator.storage.estimate().then(e => { storageEst = e || storageEst; }); } catch(e){} }
 
+const prog0 = async f => { progress = Math.max(0, Math.min(1, f)); await sleep0(); };
 async function loadProject(id){
   if(pendingCopy.has(id)) await pendingCopy.get(id);
   const m = metas.get(id); if(!m) throw new Error('Proje bulunamadı');
@@ -381,20 +502,14 @@ async function loadProject(id){
   p.script = m.script || ''; p.cues = m.cues || []; p.marks = m.marks || [];
   p.recSrc = m.recSrc == null ? -1 : m.recSrc; p.recA = m.recA; p.recB = m.recB;
   if(m.noise){ p.noise = Float32Array.from(m.noise); p.noiseA = m.noiseA; p.noiseB = m.noiseB; p.roomDb = m.roomDb; }
-  const lens = new Map((m.sources || []).map(x => [x[0], x[1]]));
-  const keys = await tx(['chunk'], 'readonly', t => rq(t.objectStore('chunk').getAllKeys(crange(id))));
-  const vals = await tx(['chunk'], 'readonly', t => rq(t.objectStore('chunk').getAll(crange(id))));
-  for(let i = 0; i < keys.length; i++){
-    const parts = String(keys[i]).split(':'), sid = +parts[1], ci = +parts[2];
-    let s = p.sources.get(sid); if(!s){ s = new Source(sid); p.sources.set(sid, s); }
-    s.chunks[ci] = new Float32Array(vals[i]);
+  // the index holds each source's length as of the last save (a recording saves every second);
+  // audio is read only for the sources the timeline uses, the rest on demand (undo, history)
+  for(const [sid, len] of (m.sources || [])){
+    const s = new Source(sid); s.len = Math.max(0, len); s.loaded = false; p.sources.set(sid, s);
+    if(p.nextSrc <= sid) p.nextSrc = sid + 1;
   }
-  for(const s of p.sources.values()){
-    // the index holds each source's length as of the last save (a recording saves every second)
-    const len = lens.has(s.id) ? lens.get(s.id) : s.chunks.length * CH;
-    s.len = Math.max(0, Math.min(len, s.chunks.length * CH)); s.rebuildPeaks();
-    if(p.nextSrc <= s.id) p.nextSrc = s.id + 1;
-  }
+  await p.ensureResident(f => prog0(f));
+  for(const s of p.sources.values()) if(s.loaded){ s.len = Math.min(s.len, s.chunks.length * CH); s.rebuildPeaks(); }
   // a recording that was interrupted (tab closed, crash): keep what reached storage
   if(p.recSrc >= 0){
     const s = p.sources.get(p.recSrc);
@@ -455,21 +570,50 @@ function levelAt(e, pos){
 // =====================================================================================
 // recording
 // =====================================================================================
-const WORKLET = `class Cap extends AudioWorkletProcessor{process(i){const c=i[0];if(c&&c.length){const a=c[0];let o;if(c.length>1){o=new Float32Array(a.length);for(let k=0;k<c.length;k++){const x=c[k];for(let j=0;j<a.length;j++)o[j]+=x[j]/c.length;}}else o=a.slice(0);this.port.postMessage({d:o,f:currentFrame},[o.buffer]);}return true;}}registerProcessor('cap',Cap);`;
+// Capture runs on the audio thread: picks the input channel (mix / left / right), collects ~21 ms blocks and posts
+// them with their frame number. Messages queue up while the page is busy, so nothing is dropped; a jump in the
+// frame counter (should never happen) is reported so the take keeps its timing (filled with silence).
+const WORKLET = `class Cap extends AudioWorkletProcessor{
+constructor(){super();this.ch='mix';this.b=new Float32Array(2048);this.n=0;this.f0=0;
+this.port.onmessage=e=>{if(e.data&&e.data.ch)this.ch=e.data.ch;};}
+flush(){if(this.n){const o=this.b.slice(0,this.n);this.port.postMessage({d:o,f:this.f0},[o.buffer]);this.n=0;}}
+process(i){const c=i[0];if(!c||!c.length)return true;const L=c[0].length,f=currentFrame;
+if(this.n&&(this.f0+this.n!==f||this.n+L>this.b.length))this.flush();if(!this.n)this.f0=f;
+const b=this.b,o=this.n,m=c.length,ch=this.ch;
+if(m===1||ch==='l'){b.set(c[0],o);}else if(ch==='r'){b.set(c[1],o);}
+else{for(let j=0;j<L;j++){let v=0;for(let k=0;k<m;k++)v+=c[k][j];b[o+j]=v/m;}}
+this.n+=L;if(this.n>=1024)this.flush();return true;}}
+registerProcessor('cap',Cap);`;
 const MIC = {stream:null, node:null, srcNode:null, sink:null, granted:false, devs:[], key:''};
 let workletReady = null;
 function biquadHP(f0, sr){ const w = 2*Math.PI*f0/sr, cs = Math.cos(w), al = Math.sin(w)/(2*Math.SQRT1_2), a0 = 1 + al;
   return {b0:(1+cs)/2/a0, b1:-(1+cs)/a0, b2:(1+cs)/2/a0, a1:-2*cs/a0, a2:(1-al)/a0, x1:0, x2:0, y1:0, y2:0}; }
 function bq(f, x){ const y = f.b0*x + f.b1*f.x1 + f.b2*f.x2 - f.a1*f.y1 - f.a2*f.y2; f.x2 = f.x1; f.x1 = x; f.y2 = f.y1; f.y1 = y; return y; }
+const supported = (() => { try { return navigator.mediaDevices.getSupportedConstraints() || {}; } catch(e){ return {}; } })();
+/** Voice-over capture: no echo cancellation, noise suppression or automatic gain (the browser's voice processing
+ *  pumps the room tone and colours the voice). Only the explicit "Ses tanıma" setting turns them on. */
 function micConstraints(){
-  const proc = settings.src === 'voice';
-  const c = {echoCancellation:proc, noiseSuppression:proc, autoGainControl:proc, channelCount:{ideal:1}};
-  const d = MIC.devs[(+settings.dev || 0) - 1]; if(d && d.deviceId) c.deviceId = {exact: d.deviceId};
+  const proc = settings.src === 'voice', stereo = settings.ch === 'l' || settings.ch === 'r';
+  const c = {echoCancellation:proc, noiseSuppression:proc, autoGainControl:proc, channelCount:{ideal: stereo ? 2 : 1}};
+  if(supported.voiceIsolation) c.voiceIsolation = proc;
+  if(supported.sampleRate) c.sampleRate = {ideal: +settings.sr || 48000};
+  if(supported.sampleSize) c.sampleSize = {ideal: 24};
+  const d = micDevice(); if(d && d.deviceId) c.deviceId = {exact: d.deviceId};
   return c;
 }
-async function refreshDevices(){
-  try { const l = await navigator.mediaDevices.enumerateDevices(); MIC.devs = l.filter(d => d.kind === 'audioinput' && d.deviceId !== 'default' && d.deviceId !== 'communications'); } catch(e){}
+/** chosen input: by its id (stable across plugging other devices), else by list position */
+function micDevice(){
+  if(!(+settings.dev)) return null;
+  return (settings.devId && MIC.devs.find(d => d.deviceId === settings.devId)) || MIC.devs[(+settings.dev || 0) - 1] || null;
 }
+async function refreshDevices(){
+  try {
+    const l = await navigator.mediaDevices.enumerateDevices();
+    MIC.devs = l.filter(d => d.kind === 'audioinput' && d.deviceId !== 'default' && d.deviceId !== 'communications');
+    if(+settings.dev && settings.devId){ const i = MIC.devs.findIndex(d => d.deviceId === settings.devId); if(i >= 0 && i + 1 !== +settings.dev){ settings.dev = i + 1; saveSettings(); } }
+  } catch(e){}
+}
+try { navigator.mediaDevices.addEventListener('devicechange', () => { refreshDevices().then(() => emit('devices', {n: MIC.devs.length})); }); } catch(e){}
 async function openMic(){
   const key = J(micConstraints());
   if(MIC.stream && MIC.key === key && MIC.stream.getAudioTracks().some(t => t.readyState === 'live')) return;
@@ -482,9 +626,10 @@ async function openMic(){
     if(!workletReady) workletReady = c.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], {type:'application/javascript'})));
     await workletReady;
     MIC.node = new AudioWorkletNode(c, 'cap', {numberOfInputs:1, numberOfOutputs:1, outputChannelCount:[1]});
+    MIC.worklet = true; MIC.node.port.postMessage({ch: settings.ch || 'mix'});
     MIC.node.port.onmessage = e => onMic(e.data.d, e.data.f);
   } else {
-    MIC.node = c.createScriptProcessor(2048, 1, 1);
+    MIC.worklet = false; MIC.node = c.createScriptProcessor(2048, 1, 1);
     MIC.node.onaudioprocess = e => onMic(new Float32Array(e.inputBuffer.getChannelData(0)), Math.round((e.playbackTime || c.currentTime) * c.sampleRate));
   }
   MIC.sink = c.createGain(); MIC.sink.gain.value = 0;
@@ -515,6 +660,13 @@ function onMic(f, frame){
   if(cal){ calInput(f, frame); return; }
   const r = rec; if(!r || r.done) return;
   const c = actx, p = cur;
+  // (the first moments are skipped: some inputs deliver a few empty blocks while they start)
+  if(MIC.worklet && r.nextFrame != null && frame > r.nextFrame && !r.testing && r.alignFrame == null && !r.paused && r.src.len > p.sr / 4){
+    const gap = Math.min(frame - r.nextFrame, c.sampleRate * 5); r.gaps = (r.gaps || 0) + gap;
+    console.warn('Auxera: ses girişinde ' + gap + ' örnek boşluk, ' + (r.src.len / p.sr).toFixed(3) + ' sn konumunda (sessizlikle dolduruldu)');
+    const z = new Float32Array(gap); if(c.sampleRate === p.sr) r.src.append(z, 0, gap);
+  }
+  r.nextFrame = frame + f.length;
   if(r.alignFrame != null && !r.testing){
     // punch-in: drop everything captured before the aligned start (counted on the audio clock)
     if(frame + f.length <= r.alignFrame){ meterOnly(r, f); return; }
@@ -584,6 +736,11 @@ function recStartImpl(mode, aD, bD, test){
   if(!punch && !test && (room === 'each' || (room === 'first' && !p.noise))){ r.roomSkip = Math.floor(0.3 * p.sr); r.roomLen = r.roomSkip + 3 * p.sr; }
   p.save();
   keepAwake(true);
+  if(actx && actx.sampleRate !== p.sr && !player){
+    // the project's rate differs from the running context (setting changed): restart the context at the
+    // project's rate so the browser converts in its own resampler instead of the linear fallback in onMic
+    closeMic(); try { actx.close(); } catch(e){} actx = null; workletReady = null;
+  }
   ctx();
   openMic().then(() => {
     if(rec !== r) return;
@@ -618,9 +775,14 @@ async function finishRec(r){
   emit('rec', {done:true, a:r.testing ? 0 : r.insA, b:r.testing ? 0 : r.insA + n, error:r.error || '', punch:r.punch, left:!!r.left,
     room:roomNew, roomDb: roomNew ? r.roomDb : -999, auto, lowSpace:false});
 }
+/** both ends to zero crossings; if that would empty the range (both ends on the same crossing), keep the selection
+ *  unsnapped (Engine.snapRange: otherwise crop would delete everything, cut/delete/mute add an empty step) */
+function snapRange(p, r){ const a = snap(p, r[0]), b = snap(p, r[1]); return b > a ? [a, b] : r; }
+/** 0.6.0: nearest zero crossing within ±2 ms (setting zeroSnap, default on), same rule as Engine.snap */
 function snap(p, pos){
   const e = p.edl(); if(pos <= 0 || pos >= e.total) return Math.max(0, Math.min(e.total, pos));
-  const W = Math.max(8, Math.floor(p.sr * 3 / 1000)), b = new Float32Array(2 * W + 1); e.read(pos - W, b, 0, b.length);
+  if(settings.zeroSnap === false) return pos;
+  const W = Math.max(8, Math.floor(p.sr * 2 / 1000)), b = new Float32Array(2 * W + 1); e.read(pos - W, b, 0, b.length);
   let best = -1;
   for(let d = 0; d <= W && best < 0; d++) for(const sg of [-1, 1]){ const i = W + sg * d; if(i <= 0 || i >= b.length) continue; if((b[i-1] <= 0 && b[i] >= 0) || (b[i-1] >= 0 && b[i] <= 0)){ best = i; break; } }
   return best < 0 ? pos : Math.max(0, Math.min(e.total, pos - W + best));
@@ -661,13 +823,17 @@ document.addEventListener('keydown', e => {
   const t = e.target; if(t && (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT' || t.isContentEditable)) return;
   let k = null;
   switch(e.key){
-    case 'PageDown': case 'ArrowDown': case 'ArrowRight': case ' ': case 'Enter': case 'MediaTrackNext': k = 'next'; break;
+    // pedal / presenter keys only; Space, R, Esc (stop) and M (mark) belong to the desktop shortcuts in the UI
+    case 'PageDown': case 'ArrowDown': case 'ArrowRight': case 'MediaTrackNext': k = 'next'; break;
     case 'PageUp': case 'ArrowUp': case 'ArrowLeft': case 'MediaTrackPrevious': k = 'prev'; break;
-    case 'm': case 'M': case 'Tab': case 'MediaPlayPause': k = 'mark'; break;
+    case 'Tab': case 'MediaPlayPause': k = 'mark'; break;
   }
   if(k){ e.preventDefault(); emit('key', {k}); }
 }, true);
-document.addEventListener('visibilitychange', () => { if(document.hidden && rec){ rec.left = true; finishRec(rec); } });
+const MOBILE = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform || ''));
+// Phones/tablets: the system silences the microphone of a hidden page, so the take is closed cleanly.
+// Desktop: recording keeps running while the user reads the script in another window or tab.
+document.addEventListener('visibilitychange', () => { if(document.hidden && rec && MOBILE){ rec.left = true; finishRec(rec); } });
 window.addEventListener('pagehide', () => { if(cur) cur.save(); });
 
 // =====================================================================================
@@ -675,7 +841,7 @@ window.addEventListener('pagehide', () => { if(cur) cur.save(); });
 // =====================================================================================
 class Cancelled extends Error {}
 const prog = async (f) => { progress = Math.max(0, Math.min(1, f)); if(cancel) throw new Cancelled(); await sleep0(); };
-function guard(){ if(!cur) return 'Proje açık değil'; if(rec) return 'Kayıt sürerken düzenleme yapılamaz'; if(busy) return 'Bir işlem sürüyor'; if(!cur.loaded) return 'Proje yükleniyor'; return null; }
+function guard(){ if(!cur) return 'Proje açık değil'; if(rec) return 'Kayıt sürerken düzenleme yapılamaz'; if(busy) return 'Bir işlem sürüyor'; if(!cur.loaded || cur.loading || cur.needsLoad()) return 'Proje yükleniyor'; return null; }
 function startJob(op, label, fn, noProject){
   if(!noProject){ const g = guard(); if(g) return err(g); }
   stopPlay();
@@ -692,7 +858,15 @@ function startJob(op, label, fn, noProject){
 }
 function range(a, b){ const len = cur.length(); return [Math.max(0, Math.min(len, Math.floor(Math.min(a, b)))), Math.max(0, Math.min(len, Math.floor(Math.max(a, b))))]; }
 function fullIfEmpty(a, b){ const r = range(a, b); return r[1] > r[0] ? r : [0, cur.length()]; }
-function done(extra){ cur.saveSoon(); return J(Object.assign(JSON.parse(state()), extra || {})); }
+function done(extra){ cur.saveSoon(); kickResident(); return J(Object.assign(JSON.parse(state()), extra || {})); }
+/** After undo / history jumps the timeline may use sources that were dropped from memory: read them back
+ *  (shown as a short job; editing and playback wait for it). */
+function kickResident(){
+  const p = cur; if(!p || !p.needsLoad() || busy) return;
+  busy = true; busyLabel = 'Ses yükleniyor'; progress = 0; cancel = false; emit('busy', {});
+  p.ensureResident(f => prog0(f)).then(() => { busy = false; emit('job', {op:'load', ok:true, state: cur === p ? JSON.parse(state()) : undefined}); })
+    .catch(e => { busy = false; emit('job', {op:'load', ok:false, error:'Ses yüklenemedi: ' + (e && e.message || e)}); });
+}
 async function scanPeak(e, a, b){ const buf = new Float32Array(1 << 15); let pk = 0; for(let p = a; p < b;){ const c = Math.min(buf.length, b - p); e.read(p, buf, 0, c); for(let i = 0; i < c; i++){ const v = Math.abs(buf[i]); if(v > pk) pk = v; } p += c; await prog((p - a) / Math.max(1, b - a)); } return pk; }
 async function frameEnergy(e, a, nf, H, withProg){
   const out = new Float32Array(nf), CHN = 4096, buf = new Float32Array(CHN * H);
@@ -714,15 +888,278 @@ async function replaceProcessed(label, a, b, ctxLen, body){
 async function copyRange(e, a, b, out){ const buf = new Float32Array(1 << 15); for(let p = a; p < b;){ const c = Math.min(buf.length, b - p); e.read(p, buf, 0, c); out.append(buf, 0, c); p += c; } }
 const D = window.AXDSP;
 let previewOrig = false;
-function nrJob(op, a, b, redDb, sensDb, label){
-  const prof = cur.noise;
+
+// =====================================================================================
+// 0.6.0: EQ, Dinamik (kompresör + expander), Sert S, DC ofset, Kırpılma onarımı, Zincir.
+// Port of Engine.Fx (docs/KOPRU-YENI.md): steps run in order on [s,e) (s = target − warm-up, e = target + margin);
+// streaming steps (dehum, dc, eq, comp, deess) share one pass, dc always starts a new pass (its mean is measured on
+// the pass input); declick/declip run as context chunks on the worker pool; norm/lufs measure first, then gain
+// (limiter pass if needed). Intermediate results live in chunked memory buffers (at most two). One job = one
+// replaceProcessed = one history step.
+// =====================================================================================
+const FX_HOP = 1024;
+const fin = v => (isFinite(v) ? v : -240);
+const r2 = v => Math.round(v * 100) / 100;
+/** sub-range progress: f in [0,1] -> [lo,hi] of p; yields to the page at most every ~30 ms */
+let lastYield = 0;
+const subP = (p, lo, hi) => async f => { if(p) await p(lo + (hi - lo) * Math.max(0, Math.min(1, f))); };
+async function fxTick(f){
+  progress = Math.max(0, Math.min(1, f)); if(cancel) throw new Cancelled();
+  const t = performance.now(); if(t - lastYield > 30){ lastYield = t; await sleep0(); lastYield = performance.now(); }
+}
+/** growing float buffer in 64 K chunks, absolute positions from `start` */
+class FxTmp {
+  constructor(start){ this.start = start; this.c = []; this.len = 0; }
+  sink(){ return (f, o, n) => { let i = 0; while(i < n){ const ci = Math.floor(this.len / CH), co = this.len % CH; if(!this.c[ci]) this.c[ci] = new Float32Array(CH); const m = Math.min(CH - co, n - i); this.c[ci].set(f.subarray(o + i, o + i + m), co); this.len += m; i += m; } }; }
+  reader(){ const t = this; return {read(p, f, o, n){ for(let k = 0; k < n;){ const q = p + k - t.start; if(q < 0 || q >= t.len){ f[o + k] = 0; k++; continue; }
+    const ci = Math.floor(q / CH), co = q % CH, m = Math.min(n - k, CH - co, t.len - q); f.set(t.c[ci].subarray(co, co + m), o + k); k += m; } }}; }
+  dispose(){ this.c = []; }
+}
+const gainReader = (r, g) => ({read(p, f, o, n){ r.read(p, f, o, n); const gf = Math.fround(g); for(let i = 0; i < n; i++) f[o + i] *= gf; }});
+const STREAM_STEPS = new Set(['dehum', 'dc', 'eq', 'comp', 'deess']);
+const DECLIP_MISSING = 'Kırpılma onarımı web sürümüne henüz gelmedi (yakında).';
+
+class Fx {
+  constructor(sr, r0, r1, s, e, mem){ Object.assign(this, {sr, r0, r1, s, e, mem}); this.info = {}; this.tmps = []; this.grA = -Infinity; this.grComp = null; this.grDeess = null; this.scanOnly = false; }
+  newTmp(){ const t = new FxTmp(this.s); this.tmps.push(t); while(this.tmps.length > 2) this.tmps.shift().dispose(); return t; }
+  dispose(){ for(const t of this.tmps) t.dispose(); this.tmps = []; }
+  async run(steps, input, out, pr){
+    const ops = []; let group = null;
+    for(const st of steps){
+      if(!st || st.on === false) continue;
+      const t = st.t;
+      if(STREAM_STEPS.has(t)){ if(!group || t === 'dc'){ group = []; ops.push(group); } group.push(st); }
+      else if(t === 'declick' || t === 'declip' || t === 'norm' || t === 'lufs'){ group = null; ops.push(st); }
+      else throw new Error('Bilinmeyen adım: ' + t);
+    }
+    const w = 1 / (ops.length + 1);
+    try {
+      let curR = input;
+      for(let k = 0; k < ops.length; k++){
+        const p = subP(pr, k * w, (k + 1) * w), op = ops[k];
+        if(Array.isArray(op)) curR = await this.streamPass(curR, op, p);
+        else if(op.t === 'declick') curR = await this.declickPass(curR, op, p);
+        else if(op.t === 'declip') curR = await this.declipPass(curR, op, p);
+        else if(op.t === 'norm') curR = await this.normStep(curR, op, p);
+        else curR = await this.lufsStep(curR, op, p);
+      }
+      if(out) await this.copy(curR, out, subP(pr, ops.length * w, 1));
+    } finally { this.dispose(); }
+  }
+  async copy(r, out, p){ const buf = new Float32Array(32768); for(let pos = this.s; pos < this.e;){ const m = Math.min(buf.length, this.e - pos); r.read(pos, buf, 0, m); out(buf, 0, m); pos += m; await p((pos - this.s) / Math.max(1, this.e - this.s)); } }
+  async mean(r, p){ const buf = new Float32Array(32768); let sum = 0; for(let pos = this.r0; pos < this.r1;){ const m = Math.min(buf.length, this.r1 - pos); r.read(pos, buf, 0, m); for(let i = 0; i < m; i++) sum += buf[i]; pos += m; if(p) await p((pos - this.r0) / Math.max(1, this.r1 - this.r0)); } return sum / Math.max(1, this.r1 - this.r0); }
+  async makeProc(st, r, p){
+    const sr = this.sr, t = st.t;
+    if(t === 'dc'){
+      const dc = Math.fround(st.mean != null ? +st.mean : await this.mean(r, p));
+      this.info.dc = dc; this.info.dcDb = fin(db(Math.abs(dc)));
+      return {run(x, off, n){ for(let i = off; i < off + n; i++) x[i] -= dc; }, free(){}};
+    }
+    if(t === 'dehum'){
+      const harm = st.harm != null ? +st.harm : 8, dh = harm > 0 ? new D.Dehum(sr, st.f0 != null ? +st.f0 : 50, harm, 3.0) : null;
+      const low = st.lowCut !== false, h1 = D.Biquad.highpass(80, sr), h2 = D.Biquad.highpass(80, sr);
+      return {run(x, off, n){ if(dh) dh.process(x, off, n); if(low) for(let i = off; i < off + n; i++) x[i] = h2.run(h1.run(x[i])); }, free(){}};
+    }
+    if(t === 'eq') return new D.FxNative('eq', sr, {bands: flatBands(st.bands)});
+    if(t === 'comp') return new D.FxNative('comp', sr, compParams(st));
+    return new D.FxNative('deess', sr, deessParams(st));
+  }
+  async streamPass(r, g, p){
+    const hasDc = g[0].t === 'dc' && g[0].mean == null;
+    const pm = hasDc ? subP(p, 0, 0.25) : null, pw = hasDc ? subP(p, 0.25, 1) : p;
+    const procs = [];
+    try {
+      for(const st of g) procs.push(await this.makeProc(st, r, pm));
+      const t = this.scanOnly ? null : this.newTmp(), out = t ? t.sink() : () => {};
+      const buf = new Float32Array(32768), gr = this.grComp || this.grDeess;
+      for(let pos = this.s; pos < this.e;){
+        const m = Math.min(buf.length, this.e - pos); r.read(pos, buf, 0, m);
+        if(!gr){ for(const pr of procs) pr.run(buf, 0, m); }
+        else for(let h = 0; h < m; h += FX_HOP){
+          const hn = Math.min(FX_HOP, m - h);
+          for(const pr of procs){
+            pr.run(buf, h, hn);
+            if(pr.kind === 'comp' || pr.kind === 'deess'){
+              const arr = pr.kind === 'deess' ? this.grDeess : this.grComp, idx = Math.floor((pos + h - this.grA) / FX_HOP);
+              if(arr && pos + h >= this.grA && idx < arr.length) arr[idx] = pr.gr();
+            }
+          }
+        }
+        out(buf, 0, m); pos += m; await pw((pos - this.s) / Math.max(1, this.e - this.s));
+      }
+      return t ? t.reader() : r;
+    } finally { for(const pr of procs) pr.free(); }
+  }
+  /** context chunks (10 s, ±ctx) on the worker pool, results in order */
+  async chunkPass(r, ctx, mk, onDone, p){
+    const t = this.scanOnly ? null : this.newTmp(), out = t ? t.sink() : () => {};
+    const chunk = this.sr * 10, ahead = Math.max(2, (window.AXCORE.threads() || 1) * 2), pend = [];
+    let next = this.s, done = this.s;
+    const submit = () => { const pos = next, n = Math.min(chunk, this.e - next), x = new Float32Array(n + 2 * ctx); r.read(pos - ctx, x, 0, x.length);
+      pend.push(D.chunkJob(Object.assign(mk(), {x, ctx, n, sr: this.sr})).then(res => ({res, pos, n}))); next += n; };
+    while(done < this.e){
+      while(next < this.e && pend.length < ahead) submit();
+      const {res, pos, n} = await pend.shift();
+      onDone(res, pos, n); out(res.out, 0, n); done += n;
+      await p((done - this.s) / Math.max(1, this.e - this.s));
+    }
+    return t ? t.reader() : r;
+  }
+  async declickPass(r, st, p){
+    let cnt = 0; const sens = st.sens != null ? +st.sens : 0.5;
+    const res = await this.chunkPass(r, 2048, () => ({op:'declick', sens}), x => { cnt += x.k; }, p);
+    this.info.clicks = cnt; return res;
+  }
+  /** level (0 = auto): target scanned once; under 10 s one estimate of the whole target, otherwise the median of the
+   *  non-zero estimates of its 10 s chunks (Engine.Fx.declipLevel) */
+  async declipLevel(r, p){
+    const buf = new Float32Array(Math.min(this.sr * 10, Math.max(1, this.r1 - this.r0))), lv = [];
+    for(let pos = this.r0; pos < this.r1;){ const m = Math.min(buf.length, this.r1 - pos); r.read(pos, buf, 0, m); const v = D.declipLevel(buf, m); if(v > 0) lv.push(v); pos += m; await p((pos - this.r0) / Math.max(1, this.r1 - this.r0)); }
+    if(!lv.length) return 0;
+    lv.sort((x, y) => x - y); const k = lv.length;
+    return (k & 1) ? lv[k >> 1] : 0.5 * (lv[k / 2 - 1] + lv[k / 2]);
+  }
+  async declipPass(r, st, p){
+    if(!D.hasDeclip()) throw new Error(DECLIP_MISSING);
+    const lv0 = +st.level || 0, lv = lv0 > 0 ? lv0 : await this.declipLevel(r, subP(p, 0, 0.3));
+    this.info.level = lv; this.info.levelDb = fin(db(lv));
+    if(lv <= 0){ this.info.runs = 0; this.info.peakDb = fin(db(await scanPeakR(r, this.r0, this.r1))); this.info.gainDb = 0; return r; }
+    let runs = 0, peak = 0; const a = this.r0, b = this.r1;
+    const res = await this.chunkPass(r, 4096, () => ({op:'declip', level: lv}), (x, pos, n) => {
+      runs += x.k; for(let i = 0; i < n; i++){ const q = pos + i; if(q >= a && q < b){ const v = Math.abs(x.out[i]); if(v > peak) peak = v; } }
+    }, lv0 > 0 ? p : subP(p, 0.3, 1));
+    this.info.runs = runs; this.info.peakDb = fin(db(peak));
+    // repaired peaks above −0.3 dBFS: the whole target is lowered so the peak sits at −1 dBFS (UI tells the user)
+    const g = db(peak) > -0.3 ? undb(-1) / peak : 1;
+    this.info.gainDb = r2(db(g));
+    return g < 1 ? gainReader(res, g) : res;
+  }
+  async normStep(r, st, p){
+    const pk = await scanPeakR(r, this.r0, this.r1, p);
+    if(pk < 1e-6){ if(this.mem) return r; throw new Error('Seçimde ses yok'); }
+    const g = undb(st.db != null ? +st.db : -3) / pk; this.info.normGainDb = db(g);
+    return gainReader(r, g);
+  }
+  async lufsStep(r, st, p){
+    const sr = this.sr, target = st.target != null ? +st.target : -16, ceil = st.ceil != null ? +st.ceil : -1;
+    const L = await D.loudness(r, this.r0, this.r1, sr, 1, subP(p, 0, 0.3));
+    if(!isFinite(L.integrated)){ if(this.mem) return r; throw new Error('Ölçülecek kadar ses yok (en az 0,4 sn konuşma gerekli)'); }
+    let gain = target - L.integrated; const lim = L.truePeak + gain > ceil - 0.3;
+    let ceilLin = undb(ceil - 0.3);
+    if(lim){
+      const c = {lin: ceilLin};
+      gain = await solveLimitedGain(r, this.r0, this.r1, sr, target, ceil, gain, c, subP(p, 0.3, 0.6));
+      ceilLin = c.lin;
+    }
+    this.info.lufsFrom = fin(L.integrated); this.info.lufsGainDb = r2(gain); this.info.limited = lim;
+    if(!lim) return gainReader(r, undb(gain));
+    ceilLin = await tpSafeCeil(r, this.r0, this.r1, sr, undb(gain), ceil, ceilLin, subP(p, 0.6, 0.7));
+    const t = this.newTmp();
+    await D.gainLimit(r, this.s, this.e, sr, undb(gain), ceilLin, t.sink(), subP(p, 0.7, 1));
+    return t.reader();
+  }
+}
+/** Engine.solveLimitedGain: gain that reaches the target LUFS through the limiter (secant search, at most 8 passes,
+ *  ±0.1 LU and true peak ≤ ceiling). With a working limiter 1 dB of gain gives less than 1 LU, so the slope is
+ *  measured each pass (clamped to 0.1…1) and the step to ±12 dB. A true peak above the ceiling lowers the limiter
+ *  ceiling by the excess + 0.05 dB (ceil.lin is read and updated). Returns the best true-peak-safe gain (dB). */
+async function solveLimitedGain(r, a, b, sr, target, ceilDb, g0, ceil, p){
+  const maxIt = 8;
+  // Sınırlayıcının telafisi için ek kazanç en çok +12 dB (KARARLAR.md): daha fazlası malzemeyi ezer, sessizliği yükseltir.
+  const gMax = g0 + 12;
+  let g = g0, best = g0, bestErr = Number.MAX_VALUE, prevG = NaN, prevL = NaN;
+  for(let it = 0; it < maxIt; it++){
+    const lm = new D.LoudMeter(sr);
+    await D.gainLimit(r, a, b, sr, undb(g), ceil.lin, (f, o, n) => lm.push(f, o, n), subP(p, it / maxIt, (it + 1) / maxIt));
+    const got = lm.result();
+    if(!isFinite(got.integrated) || isNaN(got.integrated)) break;
+    const tpOk = !(got.truePeak > ceilDb);
+    if(!tpOk) ceil.lin *= undb((ceilDb - got.truePeak) - 0.05);
+    const e = target - got.integrated;
+    if(tpOk && Math.abs(e) < bestErr){ bestErr = Math.abs(e); best = g; }
+    if(Math.abs(e) < 0.1 && tpOk) return g;
+    let slope = 1;
+    if(!isNaN(prevG) && Math.abs(g - prevG) > 1e-6){ slope = (got.integrated - prevL) / (g - prevG); slope = Math.max(0.1, Math.min(1, slope)); }
+    prevG = g; prevL = got.integrated;
+    if(tpOk || Math.abs(e) >= 0.1) g = Math.min(gMax, g + Math.max(-12, Math.min(12, e / slope)));
+    if(g === prevG) break;   // tavana dayandı
+  }
+  return bestErr < Number.MAX_VALUE ? best : g;
+}
+/** Engine.tpSafeCeil: the limiter holds sample peaks; inter-sample (true) peaks can still exceed the ceiling. With the
+ *  final gain the limited result's true peak is measured; above ceilDb the ceiling drops by the excess + 0.05 dB (max 3). */
+async function tpSafeCeil(r, a, b, sr, gain, ceilDb, ceilLin, p){
+  let c = ceilLin;
+  for(let it = 0; it < 3; it++){
+    const lm = new D.LoudMeter(sr);
+    await D.gainLimit(r, a, b, sr, gain, c, (f, o, n) => lm.push(f, o, n), subP(p, it / 3, (it + 1) / 3));
+    const tp = lm.result().truePeak;
+    if(!(tp > ceilDb)) break;
+    c *= undb(ceilDb - tp - 0.05);
+  }
+  return c;
+}
+async function scanPeakR(r, a, b, p){ const buf = new Float32Array(32768); let pk = 0; for(let pos = a; pos < b;){ const c = Math.min(buf.length, b - pos); r.read(pos, buf, 0, c); for(let i = 0; i < c; i++){ const v = Math.abs(buf[i]); if(v > pk) pk = v; } pos += c; if(p) await p((pos - a) / Math.max(1, b - a)); } return pk; }
+function flatBands(a){
+  if(!Array.isArray(a) || !a.length) throw new Error('EQ bandı yok');
+  const b = []; for(const x of a){ for(let k = 0; k < 4; k++){ const v = +x[k]; if(!isFinite(v)) throw new Error('EQ bandı geçersiz'); b.push(v); } } return b;
+}
+const dflt = (v, d) => (v == null || v === '' || !isFinite(+v)) ? d : +v;
+const compParams = st => ({thr: dflt(st.thr, -20), ratio: dflt(st.ratio, 2), knee: dflt(st.knee, 6), atk: dflt(st.atk, 10), rel: dflt(st.rel, 120),
+  makeup: dflt(st.makeup, 0), rms: st.rms !== false, expThr: dflt(st.expThr, -60), expRatio: dflt(st.expRatio, 1)});
+const deessParams = st => ({thr: dflt(st.thr, -28), center: dflt(st.center, 6000), bw: dflt(st.bw, 4000), multi: st.multi !== false, maxRed: dflt(st.maxRed, 8)});
+const warmup = sr => Math.ceil(sr / FX_HOP) * FX_HOP;
+const parseJ = j => { try { const o = JSON.parse(j || '{}'); return o && typeof o === 'object' ? o : {}; } catch(e){ return {}; } };
+const fxUsesDeclip = steps => steps.some(st => st && st.on !== false && st.t === 'declip');
+
+/** one tool or a chain on the target (selection / whole take): one history step */
+function fxJob(op, busyLbl, label, a, b, steps){
+  if(!cur) return err('Proje açık değil');
+  const r = fullIfEmpty(a, b); if(r[1] <= r[0]) return err('İşlenecek ses yok');
+  if(fxUsesDeclip(steps) && !D.hasDeclip()) return err(DECLIP_MISSING);
+  const sr = cur.sr;
+  return startJob(op, busyLbl, async () => {
+    let info = null;
+    await replaceProcessed(label, r[0], r[1], Math.floor(sr / 20), async (e, A, B, out) => {
+      const pre = warmup(sr), fx = new Fx(sr, r[0], r[1], A - pre, B, false);
+      let skip = pre;
+      await fx.run(steps, e, (f, o, n) => { const k = Math.min(n, skip); skip -= k; if(n > k) out.append(f, o + k, n - k); }, fxTick);
+      info = fx.info;
+    });
+    return info;
+  });
+}
+/** preview of [a, a+n): steps in memory; level steps measure only this window; gain reduction per FX_HOP */
+async function fxPreview(op, prm, e, a, out, n, sr){
+  let steps;
+  if(op === 'chain') steps = Array.isArray(prm.steps) ? prm.steps : [];
+  else steps = [Object.assign({}, prm, {t: op})];
+  if(fxUsesDeclip(steps) && !D.hasDeclip()) throw new Error(DECLIP_MISSING);
+  const pre = warmup(sr), fx = new Fx(sr, a, a + n, a - pre, a + n + 4096, true), gn = Math.ceil(n / FX_HOP);
+  fx.grA = a;
+  for(const st of steps){ if(!st || st.on === false) continue; if(st.t === 'comp' && !fx.grComp) fx.grComp = new Float32Array(gn); if(st.t === 'deess' && !fx.grDeess) fx.grDeess = new Float32Array(gn); }
+  let skip = pre, w = 0;
+  await fx.run(steps, e, (f, o, m) => { const k = Math.min(m, skip); skip -= k; const c = Math.min(m - k, n - w); if(c > 0){ out.set(f.subarray(o + k, o + k + c), w); w += c; } }, fxTick);
+  const res = {info: fx.info};
+  if(fx.grComp || fx.grDeess){
+    const arr = g => Array.from(g, v => Math.round(Math.max(0, v) * 10) / 10);
+    res.gr = {hop: FX_HOP, sr}; if(fx.grComp) res.gr.comp = arr(fx.grComp); if(fx.grDeess) res.gr.deess = arr(fx.grDeess);
+  }
+  return res;
+}
+const FX_OPS = new Set(['eq', 'comp', 'deess', 'dc', 'declip', 'chain']);
+
+/** mmse: "Müzikal gürültüyü azalt" (setting nrMmse, default off) -> ax_noise_reduce2 */
+const nrMmse = j => { const v = j && j.mmse; return v != null ? !!v : settings.nrMmse === true; };
+function nrJob(op, a, b, redDb, sensDb, label, mmse){
+  const prof = cur.noise; if(mmse == null) mmse = nrMmse(null);
   return startJob(op, 'Gürültü azaltılıyor', async () => {
     const sr = cur.sr;
     // all cores: chunks with context go to the Web Worker pool (C core in WebAssembly), results kept in order
     await replaceProcessed(label, a, b, Math.floor(sr / 20), async (e, A, B, out) => {
-      await D.parallelNR(e, A, B, sr, prof, redDb, sensDb, out, prog);
+      await D.parallelNR(e, A, B, sr, prof, redDb, sensDb, out, prog, mmse);
     });
-    return {a, b, db:redDb};
+    return {a, b, db:redDb, mmse};
   });
 }
 /** Processes [A,B) in chunks (fn fills buf with processed samples of [c0,c0+n)), appending to out, yielding between chunks. */
@@ -761,6 +1198,30 @@ function wav(x, sr, bits){
   if(bits === 16){ for(let i = 0; i < n; i++){ const d = (rnd() - rnd()); v.setInt16(o, clip16(Math.max(-1, Math.min(1, x[i])) * 32767 + d), true); o += 2; } }
   else { for(let i = 0; i < n; i++){ const q = Math.round(Math.max(-1, Math.min(1, x[i])) * 8388607); v.setUint8(o, q & 255); v.setUint8(o+1, (q >> 8) & 255); v.setUint8(o+2, (q >> 16) & 255); o += 3; } }
   return new Blob([ab], {type:'audio/wav'});
+}
+/** WAV writer for long takes: the range is rendered, (re)sampled and converted block by block into small Blob
+ *  parts, so a 60-minute export never needs the whole take as one float array. bits: 16 (TPDF dither), 24, 32 (float). */
+async function wavStream(e, a, b, sr, outSr, bits){
+  const fl = bits === 32, bps = bits / 8, parts = [];
+  let seed = 22222, n = 0;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const sink = (y, off, k) => {
+    const ab = new ArrayBuffer(k * bps), v = new DataView(ab);
+    if(fl){ const f = new Float32Array(ab); f.set(y.subarray(off, off + k)); }
+    else if(bits === 16){ for(let i = 0; i < k; i++){ const d = (rnd() - rnd()); v.setInt16(i * 2, clip16(Math.max(-1, Math.min(1, y[off + i])) * 32767 + d), true); } }
+    else { for(let i = 0, o = 0; i < k; i++, o += 3){ const q = Math.round(Math.max(-1, Math.min(1, y[off + i])) * 8388607); v.setUint8(o, q & 255); v.setUint8(o+1, (q >> 8) & 255); v.setUint8(o+2, (q >> 16) & 255); } }
+    parts.push(ab); n += k;
+  };
+  await D.resampleStream(e, a, b, sr, outSr, sink, f => prog(0.95 * f));
+  const data = n * bps, hl = fl ? 58 : 44, h = new ArrayBuffer(hl), v = new DataView(h);
+  const t = (o, x) => { for(let i = 0; i < x.length; i++) v.setUint8(o + i, x.charCodeAt(i)); };
+  t(0, 'RIFF'); v.setUint32(4, hl - 8 + data, true); t(8, 'WAVE'); t(12, 'fmt ');
+  v.setUint32(16, fl ? 18 : 16, true); v.setUint16(20, fl ? 3 : 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, outSr, true); v.setUint32(28, outSr * bps, true); v.setUint16(32, bps, true); v.setUint16(34, bits, true);
+  let o = 36;
+  if(fl){ v.setUint16(36, 0, true); t(38, 'fact'); v.setUint32(42, 4, true); v.setUint32(46, n, true); o = 50; }
+  t(o, 'data'); v.setUint32(o + 4, data, true);
+  return new Blob([h, ...parts], {type:'audio/wav'});
 }
 async function mp3(x, sr, kbps){
   if(!window.lamejs) throw new Error('MP3 kodlayıcı yüklenemedi');
@@ -810,6 +1271,57 @@ async function decodeFile(file, sr){
   for(let c = 0; c < ch; c++){ const d = buf.getChannelData(c); for(let i = 0; i < n; i++) out[i] += d[i] / ch; }
   return {x: out, sr: buf.sampleRate};
 }
+/** RIFF/RF64 WAVE header: {sr, ch, bits, fmt (1 int / 3 float), align, data offset, data bytes} or null */
+async function wavProbe(file){
+  const rd = async (a, n) => new DataView(await file.slice(a, a + n).arrayBuffer());
+  const h = await rd(0, 12); if(h.byteLength < 12) return null;
+  const id = String.fromCharCode(h.getUint8(0), h.getUint8(1), h.getUint8(2), h.getUint8(3));
+  if((id !== 'RIFF' && id !== 'RF64') || h.getUint32(8, false) !== 0x57415645) return null;   // 'WAVE'
+  let pos = 12, fmt = null, ds64 = 0;
+  while(pos + 8 <= file.size){
+    const c = await rd(pos, 8), cid = String.fromCharCode(c.getUint8(0), c.getUint8(1), c.getUint8(2), c.getUint8(3)), size = c.getUint32(4, true);
+    if(cid === 'ds64'){ const d = await rd(pos + 8, 28); ds64 = d.getUint32(16, true) + d.getUint32(20, true) * 4294967296; }
+    else if(cid === 'fmt '){
+      const f = await rd(pos + 8, Math.min(size, 40));
+      let tag = f.getUint16(0, true); if(tag === 0xFFFE && size >= 26) tag = f.getUint16(24, true);
+      fmt = {tag, ch: f.getUint16(2, true), sr: f.getUint32(4, true), align: f.getUint16(12, true), bits: f.getUint16(14, true)};
+    } else if(cid === 'data'){
+      if(!fmt) return null;
+      const ok = (fmt.tag === 1 && [8, 16, 24, 32].includes(fmt.bits)) || (fmt.tag === 3 && (fmt.bits === 32 || fmt.bits === 64));
+      if(!ok || !fmt.ch || !fmt.sr || fmt.align !== fmt.ch * fmt.bits / 8) return null;
+      let bytes = (id === 'RF64' && size === 0xFFFFFFFF) ? ds64 : size;
+      bytes = Math.min(bytes || Infinity, file.size - (pos + 8));
+      return Object.assign(fmt, {off: pos + 8, bytes: bytes - bytes % fmt.align});
+    }
+    pos += 8 + size + (size & 1);
+  }
+  return null;
+}
+/** Streams the WAV data as mono float (channels averaged, like the decoder path) to emit(x, n). */
+async function wavRead(file, w, emit, tick, checkpoint){
+  const frames = Math.floor(w.bytes / w.align), F = 1 << 18, out = new Float32Array(F), bps = w.bits / 8;
+  let lastSave = performance.now();
+  for(let f0 = 0; f0 < frames; f0 += F){
+    const n = Math.min(F, frames - f0), v = new DataView(await file.slice(w.off + f0 * w.align, w.off + (f0 + n) * w.align).arrayBuffer());
+    for(let i = 0; i < n; i++){
+      let acc = 0;
+      for(let c = 0, o = i * w.align; c < w.ch; c++, o += bps){
+        let x;
+        if(w.tag === 3) x = w.bits === 32 ? v.getFloat32(o, true) : v.getFloat64(o, true);
+        else if(w.bits === 16) x = v.getInt16(o, true) / 32768;
+        else if(w.bits === 24){ const q = v.getUint8(o) | (v.getUint8(o + 1) << 8) | (v.getInt8(o + 2) << 16); x = q / 8388608; }
+        else if(w.bits === 32) x = v.getInt32(o, true) / 2147483648;
+        else x = (v.getUint8(o) - 128) / 128;
+        acc += x;
+      }
+      out[i] = w.ch === 1 ? acc : acc / w.ch;
+    }
+    emit(out, n);
+    await tick((f0 + n) / frames);
+    // long files: write what we have every few seconds so memory holds only the take, not a backlog
+    if(checkpoint && performance.now() - lastSave > 4000){ lastSave = performance.now(); await checkpoint(); }
+  }
+}
 function decodeText(buf){
   let off = 0; const u = new Uint8Array(buf);
   if(u[0] === 0xEF && u[1] === 0xBB && u[2] === 0xBF) off = 3;
@@ -825,10 +1337,13 @@ let specLatest = 0;
 const AX = window.AX = {
   // ---- settings / platform ----
   settings: () => J(settings),
-  setSettings: j => { try { Object.assign(settings, JSON.parse(j)); saveSettings(); } catch(e){} },
+  setSettings: j => { try { const o = JSON.parse(j); Object.assign(settings, o);
+    if('dev' in o){ const d = MIC.devs[(+o.dev || 0) - 1]; settings.devId = d ? d.deviceId : ''; }
+    if('ch' in o && MIC.node && MIC.node.port) MIC.node.port.postMessage({ch: settings.ch || 'mix'});
+    saveSettings(); } catch(e){} },
   resetSettings: () => { const intro = !!settings.introDone; settings = Object.assign({}, DEF, {introDone:intro}); saveSettings(); return J(settings); },
   busy: () => busy,
-  version: () => "web 0.5.2",
+  version: () => "web 0.6.0",
   hasMic: () => MIC.granted,
   askMic: () => {
     ctx();
@@ -843,7 +1358,7 @@ const AX = window.AX = {
   create: name => {
     closeProject();
     const id = 'p' + Date.now();
-    const p = new Project({id, name: (name && name.trim()) || 'Yeni kayıt', sr: +settings.sr || 48000});
+    const p = new Project({id, name: (name && name.trim()) || 'Yeni kayıt', sr: +settings.sr || 48000, store: newStoreKind()});
     p.loaded = true; cur = p; p.save();
     return state();
   },
@@ -867,9 +1382,10 @@ const AX = window.AX = {
     return J({ok:true});
   },
   remove: id => {
-    if(cur && cur.id === id){ stopPlay(); clearTimeout(cur.saveT); cur = null; }
-    metas.delete(id);
-    tx(['proj', 'chunk'], 'readwrite', t => { t.objectStore('proj').delete(id); t.objectStore('chunk').delete(crange(id)); }).then(refreshStorage);
+    if(cur && cur.id === id){ stopPlay(); clearTimeout(cur.saveT); cur.deleted = true; cur = null; }
+    const m = metas.get(id); metas.delete(id);
+    tx(['proj', 'chunk'], 'readwrite', t => { t.objectStore('proj').delete(id); t.objectStore('chunk').delete(crange(id)); })
+      .then(() => m && m.store === 'opfs' ? OPFS.remove(id) : null).catch(e => console.error(e)).then(refreshStorage);
     return J({ok:true});
   },
   duplicate: id => {
@@ -879,32 +1395,41 @@ const AX = window.AX = {
     const nid = 'p' + Date.now(), nm = JSON.parse(J(m)); nm.id = nid; nm.name = m.name + ' (kopya)'; nm.modified = nm.created = Date.now();
     metas.set(nid, nm);
     const job = save.then(async () => {
-      const keys = await tx(['chunk'], 'readonly', t => rq(t.objectStore('chunk').getAllKeys(crange(id))));
-      for(const k of keys){
-        const v = await tx(['chunk'], 'readonly', t => rq(t.objectStore('chunk').get(k)));
-        await tx(['chunk'], 'readwrite', t => { t.objectStore('chunk').put(v, nid + String(k).slice(id.length)); });
-      }
+      await storeOf(m).copy(id, nid);
       await tx(['proj'], 'readwrite', t => { t.objectStore('proj').put(nm, nid); });
     }).finally(() => pendingCopy.delete(nid));
     pendingCopy.set(nid, job);
     return J({ok:true});
   },
   state,
-  importFile: () => filePicker('audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg,.opus,.aif,.aiff,.caf', file => {
-    if(busy) return; closeProject();
-    startJob('import', 'Dosya içe aktarılıyor', async () => {
-      await prog(0.05);
-      const d = await decodeFile(file, +settings.sr || 48000);
-      const id = 'p' + Date.now();
-      const p = new Project({id, name: file.name.replace(/\.[A-Za-z0-9]{2,5}$/, '') || 'İçe aktarılan', sr: d.sr});
-      const s = p.newSource();
-      for(let o = 0; o < d.x.length; o += 1 << 18){ s.append(d.x, o, Math.min(1 << 18, d.x.length - o)); await prog(0.1 + 0.8 * o / d.x.length); }
+  importFile: () => filePicker('audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg,.opus,.aif,.aiff,.caf', file => AX.importBlob(file)),
+  /** import a File (picker, drag and drop, "Open with" from the desktop) */
+  importBlob: file => {
+    if(busy || rec || !file) return err('Şu an dosya açılamaz');
+    closeProject();
+    setTimeout(() => emit('busy', {}), 0);
+    return startJob('import', 'Dosya içe aktarılıyor', async () => {
+      await prog(0.02);
+      const id = 'p' + Date.now(), name = (file.name || '').replace(/\.[A-Za-z0-9]{2,5}$/, '') || 'İçe aktarılan';
+      const info = await wavProbe(file).catch(() => null);
+      let p, s;
+      if(info){
+        // WAV/RF64/BWF: read straight from the file in blocks at its own rate (no decode of the whole file)
+        p = new Project({id, name, sr: info.sr, store: newStoreKind()}); s = p.newSource();
+        try { await wavRead(file, info, (x, n) => s.append(x, 0, n), f => prog(0.02 + 0.9 * f), () => p.flushAudio()); }
+        catch(e){ storeOf(p).remove(id).catch(() => {}); throw e; }
+      } else {
+        const d = await decodeFile(file, +settings.sr || 48000);
+        p = new Project({id, name, sr: d.sr, store: newStoreKind()}); s = p.newSource();
+        for(let o = 0; o < d.x.length; o += 1 << 18){ s.append(d.x, o, Math.min(1 << 18, d.x.length - o)); await prog(0.1 + 0.8 * o / d.x.length); if((o >> 18) % 32 === 31) await p.flushAudio(); }
+      }
       s.finish();
+      if(s.len <= 0) throw new Error('Dosyada ses yok');
       p.segs = [seg(s.id, 0, s.len, 1)]; p.first = p.segs; p.loaded = true;
       await p.save(); cur = p; refreshStorage();
       return {id};
     }, true);
-  }),
+  },
   // ---- waveform data ----
   peaks: (start, spp, cols) => cur ? b64i16(cur.edl().peaks(start, Math.max(1e-3, spp), Math.min(cols, 8192))) : '',
   samples: (start, n) => {
@@ -926,6 +1451,7 @@ const AX = window.AX = {
   play: (from, to) => {
     stopPlay();
     const p = cur; if(!p || rec) return err('Şu an çalınamaz');
+    if(!p.loaded || p.loading || p.needsLoad()){ kickResident(); return err('Ses yükleniyor, birazdan tekrar deneyin'); }
     const len = p.length(), a = Math.max(0, Math.floor(from)), b = to <= 0 ? len : Math.min(len, Math.floor(to));
     if(a >= b) return err('Çalınacak ses yok');
     const pl = player = new Player(p.edl(), p.sr, a, b, who => { if(player === who){ player = null; emit('play', {end:true}); } });
@@ -951,7 +1477,7 @@ const AX = window.AX = {
     const free = Math.max(0, (storageEst.quota || 0) - (storageEst.usage || 0));
     return J({on:true, t:r.src.len, lvl:r.level, rms:r.rms, clip:r.clipped, paused:r.paused, pre:r.discard > 0 || r.alignFrame != null, started:r.started,
       blocks:r.src.nBlocks, srcMode: settings.src === 'voice' ? 'voice' : 'unprocessed', ext:false, fmt:'32-bit float',
-      room: r.roomLen > 0 && !r.roomDone, roomLen:r.roomLen, roomPos:r.roomFill, test:r.testing, roomDb: r.roomDone ? r.roomDb : -999, free: free || 5e9, bytesPerSec: cur.sr * 4, low:false});
+      room: r.roomLen > 0 && !r.roomDone, roomLen:r.roomLen, roomPos:r.roomFill, test:r.testing, gaps:r.gaps || 0, roomDb: r.roomDone ? r.roomDb : -999, free: free || 5e9, bytesPerSec: cur.sr * 4, low:false});
   },
   recPeaks: from => {
     const r = rec; if(!r) return '';
@@ -960,18 +1486,19 @@ const AX = window.AX = {
     return b64i16(s.pk.slice(from * 2, nb * 2));
   },
   // ---- editing ----
-  copy: (a, b) => { const g = guard(); if(g) return err(g); let r = range(a, b); if(r[1] <= r[0]) return err('Seçim yok'); r = [snap(cur, r[0]), snap(cur, r[1])];
+  copy: (a, b) => { const g = guard(); if(g) return err(g); let r = range(a, b); if(r[1] <= r[0]) return err('Seçim yok'); r = snapRange(cur, r);
     clip = cur.slice(r[0], r[1]); clipLen = r[1] - r[0]; clipProject = cur.id; return done(); },
-  cut: (a, b) => { const g = guard(); if(g) return err(g); stopPlay(); let r = range(a, b); if(r[1] <= r[0]) return err('Seçim yok'); r = [snap(cur, r[0]), snap(cur, r[1])];
+  cut: (a, b) => { const g = guard(); if(g) return err(g); stopPlay(); let r = range(a, b); if(r[1] <= r[0]) return err('Seçim yok'); r = snapRange(cur, r);
     clip = cur.slice(r[0], r[1]); clipLen = r[1] - r[0]; clipProject = cur.id; cur.commit('Kes', cur.replaced(r[0], r[1], null)); return done({cursor:r[0]}); },
-  del: (a, b) => { const g = guard(); if(g) return err(g); stopPlay(); let r = range(a, b); if(r[1] <= r[0]) return err('Seçim yok'); r = [snap(cur, r[0]), snap(cur, r[1])];
+  del: (a, b) => { const g = guard(); if(g) return err(g); stopPlay(); let r = range(a, b); if(r[1] <= r[0]) return err('Seçim yok'); r = snapRange(cur, r);
     cur.commit('Sil', cur.replaced(r[0], r[1], null)); return done({cursor:r[0]}); },
-  crop: (a, b) => { const g = guard(); if(g) return err(g); stopPlay(); let r = range(a, b); if(r[1] <= r[0]) return err('Seçim yok'); r = [snap(cur, r[0]), snap(cur, r[1])];
+  crop: (a, b) => { const g = guard(); if(g) return err(g); stopPlay(); let r = range(a, b); if(r[1] <= r[0]) return err('Seçim yok'); r = snapRange(cur, r);
     cur.commit('Kırp', cur.slice(r[0], r[1])); return done({cursor:0}); },
   paste: (a, b) => { const g = guard(); if(g) return err(g); if(!clip || clipProject !== cur.id) return err('Pano boş'); stopPlay();
-    const r = range(a, b); r[0] = snap(cur, r[0]); r[1] = r[1] > r[0] ? snap(cur, r[1]) : r[0];
+    let r = range(a, b); if(r[1] > r[0]) r = snapRange(cur, r); else { r[0] = snap(cur, r[0]); r[1] = r[0]; }
     cur.commit('Yapıştır', cur.replaced(r[0], r[1], clip)); return done({selA:r[0], selB:r[0] + clipLen}); },
-  mute: (a, b) => { const g = guard(); if(g) return err(g); const r = range(a, b); if(r[1] <= r[0]) return err('Seçim yok'); cur.commit('Sustur', cur.withRegions([r], 0)); return done(); },
+  mute: (a, b) => { const g = guard(); if(g) return err(g); let r = range(a, b); if(r[1] <= r[0]) return err('Seçim yok'); r = snapRange(cur, r);
+    cur.commit('Sustur', cur.withRegions([r], 0)); return done(); },
   insertSilence: (pos, ms) => { const g = guard(); if(g) return err(g); const r = range(pos, pos), n = Math.max(1, Math.floor(ms / 1000 * cur.sr)), at = snap(cur, r[0]);
     cur.commit('Sessizlik ekle', cur.replaced(at, at, [seg(SIL, 0, n, 1)])); return done({selA:at, selB:at + n}); },
   gain: (a, b, d) => { const g = guard(); if(g) return err(g); let r = range(a, b); if(r[1] <= r[0]) r = [0, cur.length()];
@@ -1072,10 +1599,10 @@ const AX = window.AX = {
       p.noise = D.noiseProfile(p.edl(), x, y, p.sr); p.noiseA = x; p.noiseB = y; p.roomDb = null; p.save();
       return {a:x, b:y, auto};
     }); },
-  noiseReduce: (a, b, redDb, sensDb) => {
+  noiseReduce: (a, b, redDb, sensDb, json) => {
     if(!cur) return err('Proje açık değil'); if(!cur.noise) return err('Önce gürültü örneği alın');
-    const r = fullIfEmpty(a, b);
-    return nrJob('noiseReduce', r[0], r[1], redDb, sensDb, 'Gürültü azalt ' + Math.round(redDb) + ' dB');
+    const r = fullIfEmpty(a, b), mm = nrMmse(parseJ(json));
+    return nrJob('noiseReduce', r[0], r[1], redDb, sensDb, 'Gürültü azalt ' + Math.round(redDb) + ' dB' + (mm ? ' (müzikal gürültü azaltılmış)' : ''), mm);
   },
   breathDetect: (a, b, sens) => { if(!cur) return err('Proje açık değil'); const r = fullIfEmpty(a, b);
     return startJob('breathDetect', 'Nefesler aranıyor', async () => {
@@ -1166,12 +1693,12 @@ const AX = window.AX = {
   preview: (op, a, b, paramsJson) => { if(!cur) return err('Proje açık değil'); const r = fullIfEmpty(a, b), sr = cur.sr, end = Math.min(r[1], r[0] + 8 * sr);
     return startJob('preview', 'Önizleme hazırlanıyor', async () => {
       let prm = {}; try { prm = JSON.parse(paramsJson || '{}'); } catch(e){}
-      const n = end - r[0], out = new Float32Array(n), orig = new Float32Array(n), e = cur.edl();
+      const n = end - r[0], out = new Float32Array(n), orig = new Float32Array(n), e = cur.edl(); let fxExtra = null;
       e.read(r[0], orig, 0, n); previewOrig = false;
       if(op === 'noiseReduce'){
         if(!cur.noise) throw new Error('Önce gürültü örneği alın');
         let wp = 0;
-        D.noiseReduce(e, r[0], end, sr, cur.noise, prm.red != null ? prm.red : 12, prm.sens != null ? prm.sens : 6, (bb, off, c) => { const m = Math.min(c, n - wp); if(m > 0) out.set(bb.subarray(off, off + m), wp); wp += c; });
+        D.noiseReduce(e, r[0], end, sr, cur.noise, prm.red != null ? prm.red : 12, prm.sens != null ? prm.sens : 6, (bb, off, c) => { const m = Math.min(c, n - wp); if(m > 0) out.set(bb.subarray(off, off + m), wp); wp += c; }, nrMmse(prm));
       } else if(op === 'dehum'){
         const hm = prm.harm != null ? prm.harm : 8, d = hm > 0 ? new D.Dehum(sr, prm.f0 || 50, hm, 3.0) : null, lc = prm.lowCut !== false;
         const h1 = D.Biquad.highpass(80, sr), h2 = D.Biquad.highpass(80, sr), warm = new Float32Array(sr);
@@ -1180,6 +1707,8 @@ const AX = window.AX = {
       } else if(op === 'declick'){
         const pad = 2048, x = new Float32Array(n + 2 * pad); e.read(r[0] - pad, x, 0, x.length);
         D.declick(x, pad, pad + n, sr, prm.sens != null ? prm.sens : 0.5); out.set(x.subarray(pad, pad + n));
+      } else if(FX_OPS.has(op)){
+        fxExtra = await fxPreview(op, prm, e, r[0], out, n, sr);
       } else e.read(r[0], out, 0, n);
       await prog(1);
       const br = {read: (pos, o, off, c) => { const src = previewOrig ? orig : out; for(let i = 0; i < c; i++){ const x = pos + i; o[off + i] = x >= 0 && x < n ? src[x] : 0; } }};
@@ -1189,8 +1718,58 @@ const AX = window.AX = {
         const pl = player = new Player(br, sr, 0, n, who => { if(player === who){ player = null; emit('play', {end:true}); } }, r[0]);
         pl.start();
       }, 0);
-      return {a:r[0], b:end};
+      return fxExtra ? {a:r[0], b:end, fx:fxExtra} : {a:r[0], b:end};
     }); },
+  // ---- 0.6.0 effects (docs/KOPRU-YENI.md) ----
+  eqCurve: json => {
+    try {
+      const o = parseJ(json), bands = flatBands(o.bands), sr = cur ? cur.sr : (+settings.sr || 48000);
+      const n = Math.max(8, Math.min(1024, Math.floor(dflt(o.n, 200)))), f0 = Math.max(10, dflt(o.fmin, 20)), f1 = Math.min(sr * 0.5 * 0.999, dflt(o.fmax, 20000));
+      const fr = new Float64Array(n); for(let i = 0; i < n; i++) fr[i] = f0 * Math.pow(f1 / f0, i / (n - 1));
+      const d = D.eqCurve(bands, sr, fr);
+      return J({ok:true, sr, f: Array.from(fr, v => Math.round(v * 10) / 10), db: Array.from(d, v => Math.round(v * 100) / 100)});
+    } catch(e){ return err(e && e.message || String(e)); }
+  },
+  eq: (a, b, json) => { const st = parseJ(json); st.t = 'eq'; try { flatBands(st.bands); } catch(e){ return err(e.message); } return fxJob('eq', 'EQ uygulanıyor', 'EQ', a, b, [st]); },
+  comp: (a, b, json) => { const st = parseJ(json); st.t = 'comp'; const ratio = dflt(st.ratio, 2);
+    return fxJob('comp', 'Dinamik işleniyor', ratio > 1.001 ? 'Dinamik ' + ratio.toFixed(1).replace('.', ',') + ':1' : 'Dinamik (expander)', a, b, [st]); },
+  deess: (a, b, json) => { const st = parseJ(json); st.t = 'deess'; return fxJob('deess', 'Sert S azaltılıyor', 'Sert S azaltma', a, b, [st]); },
+  dcOffset: (a, b) => {
+    if(!cur) return err('Proje açık değil');
+    const r = fullIfEmpty(a, b); if(r[1] <= r[0]) return err('İşlenecek ses yok');
+    const sr = cur.sr;
+    return startJob('dc', 'DC ofset ölçülüyor', async () => {
+      const m = new Fx(sr, r[0], r[1], r[0], r[1], true), mean = await m.mean(cur.edl(), subP(fxTick, 0, 0.3)), mdb = fin(db(Math.abs(mean)));
+      if(Math.abs(mean) < undb(-90)) return {dc: mean, dcDb: mdb, unchanged: true};
+      let info = null; busyLabel = 'DC ofset gideriliyor';
+      await replaceProcessed('DC ofset giderme', r[0], r[1], Math.floor(sr / 20), async (e, A, B, out) => {
+        const fx = new Fx(sr, r[0], r[1], A, B, false);
+        await fx.run([{t:'dc', mean}], e, (f, o, n) => out.append(f, o, n), subP(fxTick, 0.3, 1));
+        info = fx.info;
+      });
+      return info;
+    });
+  },
+  declipScan: (a, b) => {
+    if(!cur) return err('Proje açık değil');
+    if(!D.hasDeclip()) return err(DECLIP_MISSING);
+    const r = fullIfEmpty(a, b), sr = cur.sr;
+    return startJob('declipScan', 'Kırpılmalar aranıyor', async () => {
+      const fx = new Fx(sr, r[0], r[1], r[0] - Math.floor(sr / 20), r[1] + Math.floor(sr / 20), false); fx.scanOnly = true;
+      await fx.run([{t:'declip'}], cur.edl(), null, fxTick);
+      return fx.info;
+    });
+  },
+  declip: (a, b, level) => fxJob('declip', 'Kırpılmalar onarılıyor', 'Kırpılma onarımı', a, b, [{t:'declip', level: +level || 0}]),
+  hasDeclip: () => D.hasDeclip(),
+  chain: (a, b, json) => {
+    const c = parseJ(json), steps = c.steps;
+    if(!Array.isArray(steps)) return err('Zincirde adım yok');
+    if(!steps.some(st => st && st.on !== false)) return err('Zincirde açık adım yok');
+    const name = String(c.name || '').trim();
+    return fxJob('chain', 'Zincir uygulanıyor', name ? 'Zincir: ' + name : 'Zincir', a, b, steps);
+  },
+  importDrop: file => AX.importBlob(file),
   previewAB: orig => { previewOrig = !!orig; },
   job: () => J({busy, label:busyLabel, p:progress}),
   cancelJob: () => { cancel = true; },
@@ -1251,19 +1830,18 @@ const AX = window.AX = {
     return startJob('loudness', 'Ses yüksekliği eşitleniyor', async () => {
       const U = await D.loudness(cur.edl(), r[0], r[1], sr, 1, f => prog(0.35 * f));
       if(!isFinite(U.integrated)) throw new Error('Ölçülecek kadar ses yok (en az 0,4 sn konuşma gerekli)');
-      let gd = target - U.integrated; const ceil = undb(ceilDb - 0.3), limit = U.truePeak + gd > ceilDb - 0.3;
-      if(limit) for(let it = 0; it < 3; it++){
-        // limiting lowers loudness: measure the limited result (nothing written) and correct the gain
-        const m = new D.LoudMeter(sr);
-        await D.gainLimit(cur.edl(), r[0], r[1], sr, undb(gd), ceil, (bb, o, n) => m.push(bb, o, n), f => prog(0.35 + 0.15 * (it + f)));
-        const got = m.result().integrated; if(!isFinite(got) || Math.abs(target - got) < 0.15) break;
-        gd = Math.min(gd + (target - got), gd + 6);
-      }
+      let gd = target - U.integrated, ceil = undb(ceilDb - 0.3); const limit = U.truePeak + gd > ceilDb - 0.3;
+      // limiting lowers loudness: the gain is searched through the limiter (Engine.solveLimitedGain, nothing written),
+      // a true peak above the target lowers the limiter ceiling; tpSafeCeil then verifies with the final gain
+      if(limit){ const c = {lin: ceil}; gd = await solveLimitedGain(cur.edl(), r[0], r[1], sr, target, ceilDb, gd, c, subP(prog, 0.35, 0.78)); ceil = c.lin; }
       const gainDb = gd, g = undb(gainDb);
       const label = ('Ses yüksekliği ' + target.toFixed(1) + ' LUFS').replace('.', ',');
       if(Math.abs(gainDb) < 0.05 && !limit) return {from:U.integrated, to:U.integrated, gainDb:0, limited:false, tp:U.truePeak, unchanged:true};
       if(!limit){ cur.commit(label, cur.withRegions([r], g)); cur.saveSoon(); }
-      else await replaceProcessed(label, r[0], r[1], 0, async (e, A, B, out) => { await D.gainLimit(e, A, B, sr, g, ceil, (bb, o, n) => out.append(bb, o, n), f => prog(0.8 + 0.15 * f)); });
+      else {
+        const cUse = await tpSafeCeil(cur.edl(), r[0], r[1], sr, g, ceilDb, ceil, f => prog(0.78 + 0.02 * f));
+        await replaceProcessed(label, r[0], r[1], 0, async (e, A, B, out) => { await D.gainLimit(e, A, B, sr, g, cUse, (bb, o, n) => out.append(bb, o, n), f => prog(0.8 + 0.15 * f)); });
+      }
       const V = await D.loudness(cur.edl(), r[0], r[1], sr, 1, f => prog(0.9 + 0.1 * f));
       return {from:U.integrated, to: isFinite(V.integrated) ? V.integrated : -240, gainDb, limited:limit, tp:V.truePeak};
     }); },
@@ -1285,7 +1863,8 @@ const AX = window.AX = {
   storage: () => {
     refreshStorage();
     const o = {free: Math.max(0, (storageEst.quota || 0) - (storageEst.usage || 0)), used: storageEst.usage || 0};
-    if(cur){ const r = cur.reclaimable(); o.project = cur.bytes(); o.reclaim = r[0]; o.reclaimAll = r[1]; o.hasOrig = !!cur.first; }
+    o.store = OPFS.ok ? 'opfs' : 'idb'; o.persisted = persisted;
+    if(cur){ const r = cur.reclaimable(); o.project = cur.bytes(); o.mem = cur.residentBytes(); o.reclaim = r[0]; o.reclaimAll = r[1]; o.hasOrig = !!cur.first; }
     return J(o);
   },
   clearHistory: keep => {
@@ -1300,6 +1879,11 @@ const AX = window.AX = {
     const r = fullIfEmpty(o.a || 0, o.b || 0); if(r[1] <= r[0]) return err('Dışa aktarılacak ses yok');
     return startJob('export', 'Dışa aktarılıyor', async () => {
       const fmt = o.fmt || 'wav16', name = safeName(o.name || cur.name), outSr = +o.outSr > 0 ? +o.outSr : cur.sr;
+      if(/^wav/.test(fmt)){
+        const blob = await wavStream(cur.edl(), r[0], r[1], cur.sr, outSr, fmt === 'wav32f' ? 32 : fmt === 'wav24' ? 24 : 16);
+        lastExport = {blob, name: name + '.wav', mime: blob.type};
+        return {name: lastExport.name, bytes: blob.size, mime: blob.type};
+      }
       let x = await renderRange(cur.edl(), r[0], r[1]);
       x = await resample(x, cur.sr, outSr); await prog(0.4);
       let blob, ext;
@@ -1312,6 +1896,20 @@ const AX = window.AX = {
   },
   saveExport: () => {
     const f = lastExport; if(!f){ emit('saved', {ok:false, error:'Önce dışa aktarın'}); return; }
+    // desktop Chrome/Edge: real "Save as" dialog (folder + name); must be called inside the click
+    if(window.showSaveFilePicker && !MOBILE){
+      const ext = f.name.slice(f.name.lastIndexOf('.'));
+      let picker;
+      try { picker = window.showSaveFilePicker({suggestedName: f.name, id: 'auxera-export', types: [{description: ext.slice(1).toUpperCase() + ' ses', accept: {[f.mime]: [ext]}}]}); }
+      catch(e){ picker = Promise.reject(e); }
+      picker.then(async h => { const w = await h.createWritable(); await w.write(f.blob); await w.close(); emit('saved', {ok:true, name:h.name}); })
+        .catch(e => { if(e && e.name === 'AbortError') return; AX.downloadExport(); });
+      return;
+    }
+    AX.downloadExport();
+  },
+  downloadExport: () => {
+    const f = lastExport; if(!f) return;
     const a = document.createElement('a'); a.href = URL.createObjectURL(f.blob); a.download = f.name; document.body.appendChild(a); a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 8000);
     emit('saved', {ok:true, name:f.name});
@@ -1328,7 +1926,7 @@ const AX = window.AX = {
 // boot: load the project index, then start the UI
 // =====================================================================================
 AX.ready = (async () => {
-  await window.AXCORE.ready;   // C core (WebAssembly) + worker pool
+  await Promise.all([window.AXCORE.ready, OPFS.init()]);   // C core (WebAssembly) + worker pool; audio store
   try {
     const all = await tx(['proj'], 'readonly', t => rq(t.objectStore('proj').getAll()));
     for(const m of all) if(m && m.id) metas.set(m.id, m);
@@ -1336,5 +1934,6 @@ AX.ready = (async () => {
   refreshStorage();
   try { if(navigator.permissions && navigator.permissions.query){ const s = await navigator.permissions.query({name:'microphone'}); if(s.state === 'granted'){ MIC.granted = true; refreshDevices(); } } } catch(e){}
   try { if(navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch(e){}
+  try { persisted = navigator.storage && navigator.storage.persisted ? await navigator.storage.persisted() : false; } catch(e){}
 })();
 })();

@@ -17,7 +17,55 @@
    "src": "icon-512.png",
    "sizes": "512x512",
    "type": "image/png",
-   "purpose": "any maskable"
+   "purpose": "any"
+  },
+  {
+   "src": "icon-512.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "maskable"
+  }
+ ],
+ "id": "./",
+ "description": "Seslendirme için kayıt ve düzenleme stüdyosu: kayıt, düzenleme, gürültü temizleme, dışa aktarma. Tamamen cihazda çalışır.",
+ "orientation": "any",
+ "categories": [
+  "music",
+  "productivity",
+  "utilities"
+ ],
+ "file_handlers": [
+  {
+   "action": "./",
+   "accept": {
+    "audio/wav": [
+     ".wav"
+    ],
+    "audio/x-wav": [
+     ".wav"
+    ],
+    "audio/mpeg": [
+     ".mp3"
+    ],
+    "audio/mp4": [
+     ".m4a"
+    ],
+    "audio/aac": [
+     ".aac"
+    ],
+    "audio/flac": [
+     ".flac"
+    ],
+    "audio/ogg": [
+     ".ogg",
+     ".opus"
+    ],
+    "audio/aiff": [
+     ".aif",
+     ".aiff"
+    ]
+   },
+   "launch_type": "single-client"
   }
  ]
 }
