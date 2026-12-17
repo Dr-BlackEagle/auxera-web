@@ -36,12 +36,19 @@ onmessage = async (ev) => {
     let out, tr = [];
     if(m.op === 'nr'){
       const xp = h.putF32(m.x), np = h.putF32(m.noise), yp = h.alloc(m.M * 4);
-      E.axw_nr(xp, m.x.length, m.M, m.sr, np, m.noise.length, m.red, m.sens, yp);
+      if(m.mmse && E.ax_noise_reduce2) E.ax_noise_reduce2(xp, BigInt(m.x.length), BigInt(m.M), m.sr, np, m.noise.length, m.red, m.sens, yp);
+      else E.axw_nr(xp, m.x.length, m.M, m.sr, np, m.noise.length, m.red, m.sens, yp);
       out = h.f32(yp, m.M).slice(); h.free(xp, np, yp);
     } else if(m.op === 'spec'){
       const fp = h.putF32(m.frames), n = m.rows * m.nc, op = h.alloc(n);
       E.axw_spectrogram(fp, m.nc, m.K, m.N, m.rows, m.sr, op, m.nc, 0);
       out = h.u8(op, n).slice(); h.free(fp, op);
+    } else if(m.op === 'declick' || m.op === 'declip'){
+      // context chunk [ctx | n | ctx]: repaired n samples back, k = clicks / clipped runs fixed
+      const p = h.putF32(m.x), L = m.x.length;
+      const k = m.op === 'declick' ? (E.ax_declick2 || E.axw_declick)(p, L, m.ctx, m.ctx + m.n, m.sr, m.sens) : E.ax_declip(p, L, m.ctx, m.ctx + m.n, m.level);
+      out = h.f32(p + m.ctx * 4, m.n).slice(); h.free(p);
+      tr.push(out.buffer); postMessage({id:m.id, out, k}, tr); return;
     }
     tr.push(out.buffer);
     postMessage({id:m.id, out}, tr);
@@ -65,7 +72,7 @@ const pool = {workers:[], idle:[], queue:[], jobs:new Map(), seq:0, size:0,
     if(d.ready){ this.idle.push(w); this.pump(); return; }
     const j = this.jobs.get(d.id); this.jobs.delete(d.id);
     this.idle.push(w); this.pump();
-    if(j){ if(d.error) j.reject(new Error(d.error)); else j.resolve(d.out); }
+    if(j){ if(d.error) j.reject(new Error(d.error)); else j.resolve(d.k != null ? {out:d.out, k:d.k} : d.out); }
   },
   pump(){
     while(this.idle.length && this.queue.length){ const w = this.idle.pop(), m = this.queue.shift(); w.postMessage(m.msg, m.tr); }
@@ -78,8 +85,13 @@ const pool = {workers:[], idle:[], queue:[], jobs:new Map(), seq:0, size:0,
 // same operations on the main thread (no workers available)
 function local(m){
   const h = H(E);
-  if(m.op === 'nr'){ const xp = h.putF32(m.x), np = h.putF32(m.noise), yp = h.alloc(m.M * 4); E.axw_nr(xp, m.x.length, m.M, m.sr, np, m.noise.length, m.red, m.sens, yp); const o = h.f32(yp, m.M).slice(); h.free(xp, np, yp); return o; }
+  if(m.op === 'nr'){ const xp = h.putF32(m.x), np = h.putF32(m.noise), yp = h.alloc(m.M * 4); if(m.mmse && E.ax_noise_reduce2) E.ax_noise_reduce2(xp, BigInt(m.x.length), BigInt(m.M), m.sr, np, m.noise.length, m.red, m.sens, yp); else E.axw_nr(xp, m.x.length, m.M, m.sr, np, m.noise.length, m.red, m.sens, yp); const o = h.f32(yp, m.M).slice(); h.free(xp, np, yp); return o; }
   if(m.op === 'spec'){ const fp = h.putF32(m.frames), n = m.rows * m.nc, op = h.alloc(n); E.axw_spectrogram(fp, m.nc, m.K, m.N, m.rows, m.sr, op, m.nc, 0); const o = h.u8(op, n).slice(); h.free(fp, op); return o; }
+  if(m.op === 'declick' || m.op === 'declip'){
+    const p = h.putF32(m.x), L = m.x.length;
+    const k = m.op === 'declick' ? (E.ax_declick2 || E.axw_declick)(p, L, m.ctx, m.ctx + m.n, m.sr, m.sens) : E.ax_declip(p, L, m.ctx, m.ctx + m.n, m.level);
+    const o = h.f32(p + m.ctx * 4, m.n).slice(); h.free(p); return {out:o, k};
+  }
 }
 
 // ---------------------------------------------------------------- AXDSP on the core (same signatures as before)
@@ -96,13 +108,14 @@ function nrInput(r, A, B, noise){
   const N = nrN(noise.length), Hh = N / 4, M = B - A, need = E.axw_nr_input(M, noise.length);
   return {x: readInto(r, A - (N - Hh), need), M};
 }
-function noiseReduce(r, A, B, sr, noise, red, sens, sink){
+function noiseReduce(r, A, B, sr, noise, red, sens, sink, mmse){
   const {x, M} = nrInput(r, A, B, noise);
-  const y = local({op:'nr', x, M, sr, noise, red, sens});
+  const y = local({op:'nr', x, M, sr, noise, red, sens, mmse: !!mmse});
   for(let o = 0; o < M; o += 1 << 14) sink(y, o, Math.min(1 << 14, M - o));
 }
 /** Noise reduction of [A,B) on all cores: chunks with context (same frame grid as one pass), results in order. */
-async function parallelNR(e, A, B, sr, noise, red, sens, out, progress){
+/** mmse: noise reduction 2 (ax_noise_reduce2, decision-directed MMSE-LSA: less musical noise), opt-in */
+async function parallelNR(e, A, B, sr, noise, red, sens, out, progress, mmse){
   const C = D.NR_CHUNK, P = D.NR_PAD, list = [];
   for(let c0 = A; c0 < B; c0 += C) list.push([c0, Math.min(C, B - c0)]);
   const ahead = Math.max(2, pool.size * 2), pend = [];
@@ -110,7 +123,7 @@ async function parallelNR(e, A, B, sr, noise, red, sens, out, progress){
   const submit = () => {
     const [c0, n] = list[next++];
     const {x, M} = nrInput(e, c0 - P, c0 + n + P, noise);
-    pend.push(pool.run({op:'nr', x, M, sr, noise, red, sens}, [x.buffer]).then(y => ({y, n})));
+    pend.push(pool.run({op:'nr', x, M, sr, noise, red, sens, mmse: !!mmse}, [x.buffer]).then(y => ({y, n})));
   };
   while(next < list.length && pend.length < ahead) submit();
   while(pend.length){
@@ -167,7 +180,8 @@ function healGap(x, g0, g1, order){
   const h = H(E), p = h.putF32(x); E.axw_heal_gap(p, x.length, g0, g1, order); x.set(h.f32(p, x.length)); h.free(p);
 }
 function declick(x, from, to, sr, sens){
-  const h = H(E), p = h.putF32(x); const k = E.axw_declick(p, x.length, from, to, sr, sens); x.set(h.f32(p, x.length)); h.free(p); return k;
+  // 0.6.0: klik 2 (ax_declick2) varsayılan; yoksa eski algılama
+  const h = H(E), p = h.putF32(x); const k = (E.ax_declick2 || E.axw_declick)(p, x.length, from, to, sr, sens); x.set(h.f32(p, x.length)); h.free(p); return k;
 }
 class LoudMeter {
   constructor(sr){ this.m = E.axw_loud_new(sr); this.cap = 0; this.buf = 0; }
@@ -221,6 +235,43 @@ async function resample(x, sr, outSr, tick){
   return y;
 }
 
+// ---------------------------------------------------------------- 0.6.0: EQ, dynamics, de-esser, declipper
+/** Streaming processor on the core (one instance keeps its filter/envelope state across calls). */
+class FxNative {
+  constructor(kind, sr, p){
+    const h = H(E); this.kind = kind; this.cap = 0; this.buf = 0;
+    if(kind === 'eq'){
+      const b = p.bands, bp = h.alloc(b.length * 8); h.f64(bp, b.length).set(b);
+      this.h = E.ax_eq_new(sr, bp, b.length / 4); h.free(bp);
+    } else if(kind === 'comp') this.h = E.ax_comp_new(sr, p.thr, p.ratio, p.knee, p.atk, p.rel, p.makeup, p.rms ? 1 : 0, p.expThr, p.expRatio);
+    else this.h = E.ax_deess_new(sr, p.thr, p.center, p.bw, p.multi ? 1 : 0, p.maxRed);
+    if(!this.h) throw new Error('Bellek yetersiz');
+  }
+  run(x, off, n){
+    const h = H(E);
+    if(n > this.cap){ h.free(this.buf); this.cap = Math.max(n, 1 << 15); this.buf = h.alloc(this.cap * 4); }
+    h.f32(this.buf, n).set(x.subarray(off, off + n));
+    if(this.kind === 'eq') E.ax_eq_run(this.h, this.buf, n); else if(this.kind === 'comp') E.ax_comp_run(this.h, this.buf, n); else E.ax_deess_run(this.h, this.buf, n);
+    x.set(h.f32(this.buf, n), off);
+  }
+  gr(){ return this.kind === 'comp' ? E.ax_comp_gr(this.h) : this.kind === 'deess' ? E.ax_deess_gr(this.h) : 0; }
+  free(){
+    if(this.h){ (this.kind === 'eq' ? E.ax_eq_free : this.kind === 'comp' ? E.ax_comp_free : E.ax_deess_free)(this.h); this.h = 0; }
+    H(E).free(this.buf); this.buf = 0; this.cap = 0;
+  }
+}
+/** analytic EQ magnitude (dB) at freqs (bands flat: [type, Hz, dB, Q]*) */
+function eqCurve(bands, sr, freqs){
+  const h = H(E), nf = freqs.length, bp = h.alloc(bands.length * 8), fp = h.alloc(nf * 8), op = h.alloc(nf * 8);
+  h.f64(bp, bands.length).set(bands); h.f64(fp, nf).set(freqs);
+  E.ax_eq_curve(bp, bands.length / 4, sr, fp, nf, op);
+  const o = h.f64(op, nf).slice(); h.free(bp, fp, op); return o;
+}
+const hasDeclip = () => !!(E && E.ax_declip && E.ax_declip_level);
+function declipLevel(x, n){ const h = H(E), p = h.alloc(Math.max(1, n) * 4); h.f32(p, n).set(x.subarray(0, n)); const v = E.ax_declip_level(p, n); h.free(p); return v; }
+/** context chunk on the worker pool: {op:'declick'|'declip', x, ctx, n, sr, sens|level} -> {out, k} */
+function chunkJob(msg){ return pool.run(msg, [msg.x.buffer]); }
+
 /** Streaming version of resample() for long exports: reads [a,b) from reader r in blocks and hands the output to
  *  sink(y, off, n) block by block. Identical samples to resample() (same core calls, same 64k blocks; samples
  *  outside [a,b) count as zero). */
@@ -246,7 +297,8 @@ window.AXCORE = {
   ready: (async () => {
     mod = await compile();
     E = (await WebAssembly.instantiate(mod, {})).exports;
-    Object.assign(D, {noiseProfile, noiseReduce, parallelNR, spectralRepair, spectralFill, healGap, declick, LoudMeter, loudness, gainLimit, Dehum, resample, resampleStream, spectrogramPar: spectrogram});
+    Object.assign(D, {noiseProfile, noiseReduce, parallelNR, spectralRepair, spectralFill, healGap, declick, LoudMeter, loudness, gainLimit, Dehum, resample, resampleStream, spectrogramPar: spectrogram,
+      FxNative, eqCurve, hasDeclip, declipLevel, chunkJob});
     pool.start();
     return true;
   })(),

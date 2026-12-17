@@ -775,9 +775,11 @@ async function finishRec(r){
   emit('rec', {done:true, a:r.testing ? 0 : r.insA, b:r.testing ? 0 : r.insA + n, error:r.error || '', punch:r.punch, left:!!r.left,
     room:roomNew, roomDb: roomNew ? r.roomDb : -999, auto, lowSpace:false});
 }
+/** 0.6.0: nearest zero crossing within ±2 ms (setting zeroSnap, default on), same rule as Engine.snap */
 function snap(p, pos){
   const e = p.edl(); if(pos <= 0 || pos >= e.total) return Math.max(0, Math.min(e.total, pos));
-  const W = Math.max(8, Math.floor(p.sr * 3 / 1000)), b = new Float32Array(2 * W + 1); e.read(pos - W, b, 0, b.length);
+  if(settings.zeroSnap === false) return pos;
+  const W = Math.max(8, Math.floor(p.sr * 2 / 1000)), b = new Float32Array(2 * W + 1); e.read(pos - W, b, 0, b.length);
   let best = -1;
   for(let d = 0; d <= W && best < 0; d++) for(const sg of [-1, 1]){ const i = W + sg * d; if(i <= 0 || i >= b.length) continue; if((b[i-1] <= 0 && b[i] >= 0) || (b[i-1] >= 0 && b[i] <= 0)){ best = i; break; } }
   return best < 0 ? pos : Math.max(0, Math.min(e.total, pos - W + best));
@@ -818,9 +820,10 @@ document.addEventListener('keydown', e => {
   const t = e.target; if(t && (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT' || t.isContentEditable)) return;
   let k = null;
   switch(e.key){
-    case 'PageDown': case 'ArrowDown': case 'ArrowRight': case ' ': case 'Enter': case 'MediaTrackNext': k = 'next'; break;
+    // pedal / presenter keys only; Space, R, Esc (stop) and M (mark) belong to the desktop shortcuts in the UI
+    case 'PageDown': case 'ArrowDown': case 'ArrowRight': case 'MediaTrackNext': k = 'next'; break;
     case 'PageUp': case 'ArrowUp': case 'ArrowLeft': case 'MediaTrackPrevious': k = 'prev'; break;
-    case 'm': case 'M': case 'Tab': case 'MediaPlayPause': k = 'mark'; break;
+    case 'Tab': case 'MediaPlayPause': k = 'mark'; break;
   }
   if(k){ e.preventDefault(); emit('key', {k}); }
 }, true);
@@ -882,15 +885,256 @@ async function replaceProcessed(label, a, b, ctxLen, body){
 async function copyRange(e, a, b, out){ const buf = new Float32Array(1 << 15); for(let p = a; p < b;){ const c = Math.min(buf.length, b - p); e.read(p, buf, 0, c); out.append(buf, 0, c); p += c; } }
 const D = window.AXDSP;
 let previewOrig = false;
-function nrJob(op, a, b, redDb, sensDb, label){
-  const prof = cur.noise;
+
+// =====================================================================================
+// 0.6.0: EQ, Dinamik (kompresör + expander), Sert S, DC ofset, Kırpılma onarımı, Zincir.
+// Port of Engine.Fx (docs/KOPRU-YENI.md): steps run in order on [s,e) (s = target − warm-up, e = target + margin);
+// streaming steps (dehum, dc, eq, comp, deess) share one pass, dc always starts a new pass (its mean is measured on
+// the pass input); declick/declip run as context chunks on the worker pool; norm/lufs measure first, then gain
+// (limiter pass if needed). Intermediate results live in chunked memory buffers (at most two). One job = one
+// replaceProcessed = one history step.
+// =====================================================================================
+const FX_HOP = 1024;
+const fin = v => (isFinite(v) ? v : -240);
+const r2 = v => Math.round(v * 100) / 100;
+/** sub-range progress: f in [0,1] -> [lo,hi] of p; yields to the page at most every ~30 ms */
+let lastYield = 0;
+const subP = (p, lo, hi) => async f => { if(p) await p(lo + (hi - lo) * Math.max(0, Math.min(1, f))); };
+async function fxTick(f){
+  progress = Math.max(0, Math.min(1, f)); if(cancel) throw new Cancelled();
+  const t = performance.now(); if(t - lastYield > 30){ lastYield = t; await sleep0(); lastYield = performance.now(); }
+}
+/** growing float buffer in 64 K chunks, absolute positions from `start` */
+class FxTmp {
+  constructor(start){ this.start = start; this.c = []; this.len = 0; }
+  sink(){ return (f, o, n) => { let i = 0; while(i < n){ const ci = Math.floor(this.len / CH), co = this.len % CH; if(!this.c[ci]) this.c[ci] = new Float32Array(CH); const m = Math.min(CH - co, n - i); this.c[ci].set(f.subarray(o + i, o + i + m), co); this.len += m; i += m; } }; }
+  reader(){ const t = this; return {read(p, f, o, n){ for(let k = 0; k < n;){ const q = p + k - t.start; if(q < 0 || q >= t.len){ f[o + k] = 0; k++; continue; }
+    const ci = Math.floor(q / CH), co = q % CH, m = Math.min(n - k, CH - co, t.len - q); f.set(t.c[ci].subarray(co, co + m), o + k); k += m; } }}; }
+  dispose(){ this.c = []; }
+}
+const gainReader = (r, g) => ({read(p, f, o, n){ r.read(p, f, o, n); const gf = Math.fround(g); for(let i = 0; i < n; i++) f[o + i] *= gf; }});
+const STREAM_STEPS = new Set(['dehum', 'dc', 'eq', 'comp', 'deess']);
+const DECLIP_MISSING = 'Kırpılma onarımı web sürümüne henüz gelmedi (yakında).';
+
+class Fx {
+  constructor(sr, r0, r1, s, e, mem){ Object.assign(this, {sr, r0, r1, s, e, mem}); this.info = {}; this.tmps = []; this.grA = -Infinity; this.grComp = null; this.grDeess = null; this.scanOnly = false; }
+  newTmp(){ const t = new FxTmp(this.s); this.tmps.push(t); while(this.tmps.length > 2) this.tmps.shift().dispose(); return t; }
+  dispose(){ for(const t of this.tmps) t.dispose(); this.tmps = []; }
+  async run(steps, input, out, pr){
+    const ops = []; let group = null;
+    for(const st of steps){
+      if(!st || st.on === false) continue;
+      const t = st.t;
+      if(STREAM_STEPS.has(t)){ if(!group || t === 'dc'){ group = []; ops.push(group); } group.push(st); }
+      else if(t === 'declick' || t === 'declip' || t === 'norm' || t === 'lufs'){ group = null; ops.push(st); }
+      else throw new Error('Bilinmeyen adım: ' + t);
+    }
+    const w = 1 / (ops.length + 1);
+    try {
+      let curR = input;
+      for(let k = 0; k < ops.length; k++){
+        const p = subP(pr, k * w, (k + 1) * w), op = ops[k];
+        if(Array.isArray(op)) curR = await this.streamPass(curR, op, p);
+        else if(op.t === 'declick') curR = await this.declickPass(curR, op, p);
+        else if(op.t === 'declip') curR = await this.declipPass(curR, op, p);
+        else if(op.t === 'norm') curR = await this.normStep(curR, op, p);
+        else curR = await this.lufsStep(curR, op, p);
+      }
+      if(out) await this.copy(curR, out, subP(pr, ops.length * w, 1));
+    } finally { this.dispose(); }
+  }
+  async copy(r, out, p){ const buf = new Float32Array(32768); for(let pos = this.s; pos < this.e;){ const m = Math.min(buf.length, this.e - pos); r.read(pos, buf, 0, m); out(buf, 0, m); pos += m; await p((pos - this.s) / Math.max(1, this.e - this.s)); } }
+  async mean(r, p){ const buf = new Float32Array(32768); let sum = 0; for(let pos = this.r0; pos < this.r1;){ const m = Math.min(buf.length, this.r1 - pos); r.read(pos, buf, 0, m); for(let i = 0; i < m; i++) sum += buf[i]; pos += m; if(p) await p((pos - this.r0) / Math.max(1, this.r1 - this.r0)); } return sum / Math.max(1, this.r1 - this.r0); }
+  async makeProc(st, r, p){
+    const sr = this.sr, t = st.t;
+    if(t === 'dc'){
+      const dc = Math.fround(st.mean != null ? +st.mean : await this.mean(r, p));
+      this.info.dc = dc; this.info.dcDb = fin(db(Math.abs(dc)));
+      return {run(x, off, n){ for(let i = off; i < off + n; i++) x[i] -= dc; }, free(){}};
+    }
+    if(t === 'dehum'){
+      const harm = st.harm != null ? +st.harm : 8, dh = harm > 0 ? new D.Dehum(sr, st.f0 != null ? +st.f0 : 50, harm, 3.0) : null;
+      const low = st.lowCut !== false, h1 = D.Biquad.highpass(80, sr), h2 = D.Biquad.highpass(80, sr);
+      return {run(x, off, n){ if(dh) dh.process(x, off, n); if(low) for(let i = off; i < off + n; i++) x[i] = h2.run(h1.run(x[i])); }, free(){}};
+    }
+    if(t === 'eq') return new D.FxNative('eq', sr, {bands: flatBands(st.bands)});
+    if(t === 'comp') return new D.FxNative('comp', sr, compParams(st));
+    return new D.FxNative('deess', sr, deessParams(st));
+  }
+  async streamPass(r, g, p){
+    const hasDc = g[0].t === 'dc' && g[0].mean == null;
+    const pm = hasDc ? subP(p, 0, 0.25) : null, pw = hasDc ? subP(p, 0.25, 1) : p;
+    const procs = [];
+    try {
+      for(const st of g) procs.push(await this.makeProc(st, r, pm));
+      const t = this.scanOnly ? null : this.newTmp(), out = t ? t.sink() : () => {};
+      const buf = new Float32Array(32768), gr = this.grComp || this.grDeess;
+      for(let pos = this.s; pos < this.e;){
+        const m = Math.min(buf.length, this.e - pos); r.read(pos, buf, 0, m);
+        if(!gr){ for(const pr of procs) pr.run(buf, 0, m); }
+        else for(let h = 0; h < m; h += FX_HOP){
+          const hn = Math.min(FX_HOP, m - h);
+          for(const pr of procs){
+            pr.run(buf, h, hn);
+            if(pr.kind === 'comp' || pr.kind === 'deess'){
+              const arr = pr.kind === 'deess' ? this.grDeess : this.grComp, idx = Math.floor((pos + h - this.grA) / FX_HOP);
+              if(arr && pos + h >= this.grA && idx < arr.length) arr[idx] = pr.gr();
+            }
+          }
+        }
+        out(buf, 0, m); pos += m; await pw((pos - this.s) / Math.max(1, this.e - this.s));
+      }
+      return t ? t.reader() : r;
+    } finally { for(const pr of procs) pr.free(); }
+  }
+  /** context chunks (10 s, ±ctx) on the worker pool, results in order */
+  async chunkPass(r, ctx, mk, onDone, p){
+    const t = this.scanOnly ? null : this.newTmp(), out = t ? t.sink() : () => {};
+    const chunk = this.sr * 10, ahead = Math.max(2, (window.AXCORE.threads() || 1) * 2), pend = [];
+    let next = this.s, done = this.s;
+    const submit = () => { const pos = next, n = Math.min(chunk, this.e - next), x = new Float32Array(n + 2 * ctx); r.read(pos - ctx, x, 0, x.length);
+      pend.push(D.chunkJob(Object.assign(mk(), {x, ctx, n, sr: this.sr})).then(res => ({res, pos, n}))); next += n; };
+    while(done < this.e){
+      while(next < this.e && pend.length < ahead) submit();
+      const {res, pos, n} = await pend.shift();
+      onDone(res, pos, n); out(res.out, 0, n); done += n;
+      await p((done - this.s) / Math.max(1, this.e - this.s));
+    }
+    return t ? t.reader() : r;
+  }
+  async declickPass(r, st, p){
+    let cnt = 0; const sens = st.sens != null ? +st.sens : 0.5;
+    const res = await this.chunkPass(r, 2048, () => ({op:'declick', sens}), x => { cnt += x.k; }, p);
+    this.info.clicks = cnt; return res;
+  }
+  async declipLevel(r, p){
+    const buf = new Float32Array(this.sr * 10); let lv = 0;
+    for(let pos = this.r0; pos < this.r1;){ const m = Math.min(buf.length, this.r1 - pos); r.read(pos, buf, 0, m); lv = Math.max(lv, D.declipLevel(buf, m)); pos += m; await p((pos - this.r0) / Math.max(1, this.r1 - this.r0)); }
+    return lv;
+  }
+  async declipPass(r, st, p){
+    if(!D.hasDeclip()) throw new Error(DECLIP_MISSING);
+    const lv0 = +st.level || 0, lv = lv0 > 0 ? lv0 : await this.declipLevel(r, subP(p, 0, 0.3));
+    this.info.level = lv; this.info.levelDb = fin(db(lv));
+    if(lv <= 0){ this.info.runs = 0; this.info.peakDb = fin(db(await scanPeakR(r, this.r0, this.r1))); this.info.gainDb = 0; return r; }
+    let runs = 0, peak = 0; const a = this.r0, b = this.r1;
+    const res = await this.chunkPass(r, 4096, () => ({op:'declip', level: lv}), (x, pos, n) => {
+      runs += x.k; for(let i = 0; i < n; i++){ const q = pos + i; if(q >= a && q < b){ const v = Math.abs(x.out[i]); if(v > peak) peak = v; } }
+    }, lv0 > 0 ? p : subP(p, 0.3, 1));
+    this.info.runs = runs; this.info.peakDb = fin(db(peak));
+    // repaired peaks above −0.3 dBFS: the whole target is lowered so the peak sits at −0.1 dBFS (UI tells the user)
+    const g = peak > undb(-0.3) ? undb(-0.1) / peak : 1;
+    this.info.gainDb = r2(db(g));
+    return g < 1 ? gainReader(res, g) : res;
+  }
+  async normStep(r, st, p){
+    const pk = await scanPeakR(r, this.r0, this.r1, p);
+    if(pk < 1e-6){ if(this.mem) return r; throw new Error('Seçimde ses yok'); }
+    const g = undb(st.db != null ? +st.db : -3) / pk; this.info.normGainDb = db(g);
+    return gainReader(r, g);
+  }
+  async lufsStep(r, st, p){
+    const sr = this.sr, target = st.target != null ? +st.target : -16, ceil = st.ceil != null ? +st.ceil : -1;
+    const L = await D.loudness(r, this.r0, this.r1, sr, 1, subP(p, 0, 0.3));
+    if(!isFinite(L.integrated)){ if(this.mem) return r; throw new Error('Ölçülecek kadar ses yok (en az 0,4 sn konuşma gerekli)'); }
+    let gain = target - L.integrated; const ceilLin = undb(ceil - 0.3), lim = L.truePeak + gain > ceil - 0.3;
+    if(lim){
+      let g7 = gain;
+      for(let it = 0; it < 3; it++){
+        const lm = new D.LoudMeter(sr);
+        await D.gainLimit(r, this.r0, this.r1, sr, undb(g7), ceilLin, (f, o, n) => lm.push(f, o, n), subP(p, 0.3 + 0.1 * it, 0.4 + 0.1 * it));
+        const got = lm.result().integrated;
+        if(!isFinite(got) || Math.abs(target - got) < 0.15) break;
+        g7 = Math.min((target - got) + g7, 6 + g7);
+      }
+      gain = g7;
+    }
+    this.info.lufsFrom = fin(L.integrated); this.info.lufsGainDb = r2(gain); this.info.limited = lim;
+    if(!lim) return gainReader(r, undb(gain));
+    const res = await limitTp(r, this.s, this.e, this.r0, this.r1, sr, gain, ceil, () => new FxTmp(this.s), subP(p, 0.6, 1));
+    this.tmps.push(res.tmp);   // freed with the other intermediate buffers when the run ends
+    this.info.ceilDb = r2(res.ceilDb); this.info.tp = r2(res.tp);
+    return res.reader;
+  }
+}
+/** Limiter pass that really meets the true-peak target: after limiting, the true peak of [r0,r1) is measured; if it is
+ *  above `ceil`, the limiter ceiling is lowered by the excess + 0.05 dB and the pass is redone (at most 3 rounds). */
+async function limitTp(r, s, e, r0, r1, sr, gainDb, ceil, newTmp, p){
+  let cdb = ceil - 0.3, t = null, tp = -240;
+  for(let round = 0; round < 4; round++){
+    if(t) t.dispose();   // the rejected attempt
+    t = newTmp();
+    await D.gainLimit(r, s, e, sr, undb(gainDb), undb(cdb), t.sink(), subP(p, round / 4, (round + 0.7) / 4));
+    const m = new D.LoudMeter(sr), rd = t.reader(), buf = new Float32Array(32768);
+    for(let pos = r0; pos < r1;){ const c = Math.min(buf.length, r1 - pos); rd.read(pos, buf, 0, c); m.push(buf, 0, c); pos += c; }
+    tp = m.result().truePeak;
+    await subP(p, round / 4, (round + 1) / 4)(1);
+    if(!(tp > ceil) || round === 3) break;
+    cdb -= (tp - ceil) + 0.05;
+  }
+  return {tmp: t, reader: t.reader(), ceilDb: cdb, tp};
+}
+async function scanPeakR(r, a, b, p){ const buf = new Float32Array(32768); let pk = 0; for(let pos = a; pos < b;){ const c = Math.min(buf.length, b - pos); r.read(pos, buf, 0, c); for(let i = 0; i < c; i++){ const v = Math.abs(buf[i]); if(v > pk) pk = v; } pos += c; if(p) await p((pos - a) / Math.max(1, b - a)); } return pk; }
+function flatBands(a){
+  if(!Array.isArray(a) || !a.length) throw new Error('EQ bandı yok');
+  const b = []; for(const x of a){ for(let k = 0; k < 4; k++){ const v = +x[k]; if(!isFinite(v)) throw new Error('EQ bandı geçersiz'); b.push(v); } } return b;
+}
+const dflt = (v, d) => (v == null || v === '' || !isFinite(+v)) ? d : +v;
+const compParams = st => ({thr: dflt(st.thr, -20), ratio: dflt(st.ratio, 2), knee: dflt(st.knee, 6), atk: dflt(st.atk, 10), rel: dflt(st.rel, 120),
+  makeup: dflt(st.makeup, 0), rms: st.rms !== false, expThr: dflt(st.expThr, -60), expRatio: dflt(st.expRatio, 1)});
+const deessParams = st => ({thr: dflt(st.thr, -28), center: dflt(st.center, 6000), bw: dflt(st.bw, 4000), multi: st.multi !== false, maxRed: dflt(st.maxRed, 8)});
+const warmup = sr => Math.ceil(sr / FX_HOP) * FX_HOP;
+const parseJ = j => { try { const o = JSON.parse(j || '{}'); return o && typeof o === 'object' ? o : {}; } catch(e){ return {}; } };
+const fxUsesDeclip = steps => steps.some(st => st && st.on !== false && st.t === 'declip');
+
+/** one tool or a chain on the target (selection / whole take): one history step */
+function fxJob(op, busyLbl, label, a, b, steps){
+  if(!cur) return err('Proje açık değil');
+  const r = fullIfEmpty(a, b); if(r[1] <= r[0]) return err('İşlenecek ses yok');
+  if(fxUsesDeclip(steps) && !D.hasDeclip()) return err(DECLIP_MISSING);
+  const sr = cur.sr;
+  return startJob(op, busyLbl, async () => {
+    let info = null;
+    await replaceProcessed(label, r[0], r[1], Math.floor(sr / 20), async (e, A, B, out) => {
+      const pre = warmup(sr), fx = new Fx(sr, r[0], r[1], A - pre, B, false);
+      let skip = pre;
+      await fx.run(steps, e, (f, o, n) => { const k = Math.min(n, skip); skip -= k; if(n > k) out.append(f, o + k, n - k); }, fxTick);
+      info = fx.info;
+    });
+    return info;
+  });
+}
+/** preview of [a, a+n): steps in memory; level steps measure only this window; gain reduction per FX_HOP */
+async function fxPreview(op, prm, e, a, out, n, sr){
+  let steps;
+  if(op === 'chain') steps = Array.isArray(prm.steps) ? prm.steps : [];
+  else steps = [Object.assign({}, prm, {t: op})];
+  if(fxUsesDeclip(steps) && !D.hasDeclip()) throw new Error(DECLIP_MISSING);
+  const pre = warmup(sr), fx = new Fx(sr, a, a + n, a - pre, a + n + 4096, true), gn = Math.ceil(n / FX_HOP);
+  fx.grA = a;
+  for(const st of steps){ if(!st || st.on === false) continue; if(st.t === 'comp' && !fx.grComp) fx.grComp = new Float32Array(gn); if(st.t === 'deess' && !fx.grDeess) fx.grDeess = new Float32Array(gn); }
+  let skip = pre, w = 0;
+  await fx.run(steps, e, (f, o, m) => { const k = Math.min(m, skip); skip -= k; const c = Math.min(m - k, n - w); if(c > 0){ out.set(f.subarray(o + k, o + k + c), w); w += c; } }, fxTick);
+  const res = {info: fx.info};
+  if(fx.grComp || fx.grDeess){
+    const arr = g => Array.from(g, v => Math.round(Math.max(0, v) * 10) / 10);
+    res.gr = {hop: FX_HOP, sr}; if(fx.grComp) res.gr.comp = arr(fx.grComp); if(fx.grDeess) res.gr.deess = arr(fx.grDeess);
+  }
+  return res;
+}
+const FX_OPS = new Set(['eq', 'comp', 'deess', 'dc', 'declip', 'chain']);
+
+/** mmse: "Müzikal gürültüyü azalt" (setting nrMmse, default off) -> ax_noise_reduce2 */
+const nrMmse = j => { const v = j && j.mmse; return v != null ? !!v : settings.nrMmse === true; };
+function nrJob(op, a, b, redDb, sensDb, label, mmse){
+  const prof = cur.noise; if(mmse == null) mmse = nrMmse(null);
   return startJob(op, 'Gürültü azaltılıyor', async () => {
     const sr = cur.sr;
     // all cores: chunks with context go to the Web Worker pool (C core in WebAssembly), results kept in order
     await replaceProcessed(label, a, b, Math.floor(sr / 20), async (e, A, B, out) => {
-      await D.parallelNR(e, A, B, sr, prof, redDb, sensDb, out, prog);
+      await D.parallelNR(e, A, B, sr, prof, redDb, sensDb, out, prog, mmse);
     });
-    return {a, b, db:redDb};
+    return {a, b, db:redDb, mmse};
   });
 }
 /** Processes [A,B) in chunks (fn fills buf with processed samples of [c0,c0+n)), appending to out, yielding between chunks. */
@@ -1074,7 +1318,7 @@ const AX = window.AX = {
     saveSettings(); } catch(e){} },
   resetSettings: () => { const intro = !!settings.introDone; settings = Object.assign({}, DEF, {introDone:intro}); saveSettings(); return J(settings); },
   busy: () => busy,
-  version: () => "web 0.5.2",
+  version: () => "web 0.6.0",
   hasMic: () => MIC.granted,
   askMic: () => {
     ctx();
@@ -1228,7 +1472,8 @@ const AX = window.AX = {
   paste: (a, b) => { const g = guard(); if(g) return err(g); if(!clip || clipProject !== cur.id) return err('Pano boş'); stopPlay();
     const r = range(a, b); r[0] = snap(cur, r[0]); r[1] = r[1] > r[0] ? snap(cur, r[1]) : r[0];
     cur.commit('Yapıştır', cur.replaced(r[0], r[1], clip)); return done({selA:r[0], selB:r[0] + clipLen}); },
-  mute: (a, b) => { const g = guard(); if(g) return err(g); const r = range(a, b); if(r[1] <= r[0]) return err('Seçim yok'); cur.commit('Sustur', cur.withRegions([r], 0)); return done(); },
+  mute: (a, b) => { const g = guard(); if(g) return err(g); let r = range(a, b); if(r[1] <= r[0]) return err('Seçim yok'); r = [snap(cur, r[0]), snap(cur, r[1])];
+    cur.commit('Sustur', cur.withRegions([r], 0)); return done(); },
   insertSilence: (pos, ms) => { const g = guard(); if(g) return err(g); const r = range(pos, pos), n = Math.max(1, Math.floor(ms / 1000 * cur.sr)), at = snap(cur, r[0]);
     cur.commit('Sessizlik ekle', cur.replaced(at, at, [seg(SIL, 0, n, 1)])); return done({selA:at, selB:at + n}); },
   gain: (a, b, d) => { const g = guard(); if(g) return err(g); let r = range(a, b); if(r[1] <= r[0]) r = [0, cur.length()];
@@ -1329,10 +1574,10 @@ const AX = window.AX = {
       p.noise = D.noiseProfile(p.edl(), x, y, p.sr); p.noiseA = x; p.noiseB = y; p.roomDb = null; p.save();
       return {a:x, b:y, auto};
     }); },
-  noiseReduce: (a, b, redDb, sensDb) => {
+  noiseReduce: (a, b, redDb, sensDb, json) => {
     if(!cur) return err('Proje açık değil'); if(!cur.noise) return err('Önce gürültü örneği alın');
-    const r = fullIfEmpty(a, b);
-    return nrJob('noiseReduce', r[0], r[1], redDb, sensDb, 'Gürültü azalt ' + Math.round(redDb) + ' dB');
+    const r = fullIfEmpty(a, b), mm = nrMmse(parseJ(json));
+    return nrJob('noiseReduce', r[0], r[1], redDb, sensDb, 'Gürültü azalt ' + Math.round(redDb) + ' dB' + (mm ? ' (müzikal gürültü azaltılmış)' : ''), mm);
   },
   breathDetect: (a, b, sens) => { if(!cur) return err('Proje açık değil'); const r = fullIfEmpty(a, b);
     return startJob('breathDetect', 'Nefesler aranıyor', async () => {
@@ -1423,12 +1668,12 @@ const AX = window.AX = {
   preview: (op, a, b, paramsJson) => { if(!cur) return err('Proje açık değil'); const r = fullIfEmpty(a, b), sr = cur.sr, end = Math.min(r[1], r[0] + 8 * sr);
     return startJob('preview', 'Önizleme hazırlanıyor', async () => {
       let prm = {}; try { prm = JSON.parse(paramsJson || '{}'); } catch(e){}
-      const n = end - r[0], out = new Float32Array(n), orig = new Float32Array(n), e = cur.edl();
+      const n = end - r[0], out = new Float32Array(n), orig = new Float32Array(n), e = cur.edl(); let fxExtra = null;
       e.read(r[0], orig, 0, n); previewOrig = false;
       if(op === 'noiseReduce'){
         if(!cur.noise) throw new Error('Önce gürültü örneği alın');
         let wp = 0;
-        D.noiseReduce(e, r[0], end, sr, cur.noise, prm.red != null ? prm.red : 12, prm.sens != null ? prm.sens : 6, (bb, off, c) => { const m = Math.min(c, n - wp); if(m > 0) out.set(bb.subarray(off, off + m), wp); wp += c; });
+        D.noiseReduce(e, r[0], end, sr, cur.noise, prm.red != null ? prm.red : 12, prm.sens != null ? prm.sens : 6, (bb, off, c) => { const m = Math.min(c, n - wp); if(m > 0) out.set(bb.subarray(off, off + m), wp); wp += c; }, nrMmse(prm));
       } else if(op === 'dehum'){
         const hm = prm.harm != null ? prm.harm : 8, d = hm > 0 ? new D.Dehum(sr, prm.f0 || 50, hm, 3.0) : null, lc = prm.lowCut !== false;
         const h1 = D.Biquad.highpass(80, sr), h2 = D.Biquad.highpass(80, sr), warm = new Float32Array(sr);
@@ -1437,6 +1682,8 @@ const AX = window.AX = {
       } else if(op === 'declick'){
         const pad = 2048, x = new Float32Array(n + 2 * pad); e.read(r[0] - pad, x, 0, x.length);
         D.declick(x, pad, pad + n, sr, prm.sens != null ? prm.sens : 0.5); out.set(x.subarray(pad, pad + n));
+      } else if(FX_OPS.has(op)){
+        fxExtra = await fxPreview(op, prm, e, r[0], out, n, sr);
       } else e.read(r[0], out, 0, n);
       await prog(1);
       const br = {read: (pos, o, off, c) => { const src = previewOrig ? orig : out; for(let i = 0; i < c; i++){ const x = pos + i; o[off + i] = x >= 0 && x < n ? src[x] : 0; } }};
@@ -1446,8 +1693,58 @@ const AX = window.AX = {
         const pl = player = new Player(br, sr, 0, n, who => { if(player === who){ player = null; emit('play', {end:true}); } }, r[0]);
         pl.start();
       }, 0);
-      return {a:r[0], b:end};
+      return fxExtra ? {a:r[0], b:end, fx:fxExtra} : {a:r[0], b:end};
     }); },
+  // ---- 0.6.0 effects (docs/KOPRU-YENI.md) ----
+  eqCurve: json => {
+    try {
+      const o = parseJ(json), bands = flatBands(o.bands), sr = cur ? cur.sr : (+settings.sr || 48000);
+      const n = Math.max(8, Math.min(1024, Math.floor(dflt(o.n, 200)))), f0 = Math.max(10, dflt(o.fmin, 20)), f1 = Math.min(sr * 0.5 * 0.999, dflt(o.fmax, 20000));
+      const fr = new Float64Array(n); for(let i = 0; i < n; i++) fr[i] = f0 * Math.pow(f1 / f0, i / (n - 1));
+      const d = D.eqCurve(bands, sr, fr);
+      return J({ok:true, sr, f: Array.from(fr, v => Math.round(v * 10) / 10), db: Array.from(d, v => Math.round(v * 100) / 100)});
+    } catch(e){ return err(e && e.message || String(e)); }
+  },
+  eq: (a, b, json) => { const st = parseJ(json); st.t = 'eq'; try { flatBands(st.bands); } catch(e){ return err(e.message); } return fxJob('eq', 'EQ uygulanıyor', 'EQ', a, b, [st]); },
+  comp: (a, b, json) => { const st = parseJ(json); st.t = 'comp'; const ratio = dflt(st.ratio, 2);
+    return fxJob('comp', 'Dinamik işleniyor', ratio > 1.001 ? 'Dinamik ' + ratio.toFixed(1).replace('.', ',') + ':1' : 'Dinamik (expander)', a, b, [st]); },
+  deess: (a, b, json) => { const st = parseJ(json); st.t = 'deess'; return fxJob('deess', 'Sert S azaltılıyor', 'Sert S azaltma', a, b, [st]); },
+  dcOffset: (a, b) => {
+    if(!cur) return err('Proje açık değil');
+    const r = fullIfEmpty(a, b); if(r[1] <= r[0]) return err('İşlenecek ses yok');
+    const sr = cur.sr;
+    return startJob('dc', 'DC ofset ölçülüyor', async () => {
+      const m = new Fx(sr, r[0], r[1], r[0], r[1], true), mean = await m.mean(cur.edl(), subP(fxTick, 0, 0.3)), mdb = fin(db(Math.abs(mean)));
+      if(Math.abs(mean) < undb(-90)) return {dc: mean, dcDb: mdb, unchanged: true};
+      let info = null; busyLabel = 'DC ofset gideriliyor';
+      await replaceProcessed('DC ofset giderme', r[0], r[1], Math.floor(sr / 20), async (e, A, B, out) => {
+        const fx = new Fx(sr, r[0], r[1], A, B, false);
+        await fx.run([{t:'dc', mean}], e, (f, o, n) => out.append(f, o, n), subP(fxTick, 0.3, 1));
+        info = fx.info;
+      });
+      return info;
+    });
+  },
+  declipScan: (a, b) => {
+    if(!cur) return err('Proje açık değil');
+    if(!D.hasDeclip()) return err(DECLIP_MISSING);
+    const r = fullIfEmpty(a, b), sr = cur.sr;
+    return startJob('declipScan', 'Kırpılmalar aranıyor', async () => {
+      const fx = new Fx(sr, r[0], r[1], r[0] - Math.floor(sr / 20), r[1] + Math.floor(sr / 20), false); fx.scanOnly = true;
+      await fx.run([{t:'declip'}], cur.edl(), null, fxTick);
+      return fx.info;
+    });
+  },
+  declip: (a, b, level) => fxJob('declip', 'Kırpılmalar onarılıyor', 'Kırpılma onarımı', a, b, [{t:'declip', level: +level || 0}]),
+  hasDeclip: () => D.hasDeclip(),
+  chain: (a, b, json) => {
+    const c = parseJ(json), steps = c.steps;
+    if(!Array.isArray(steps)) return err('Zincirde adım yok');
+    if(!steps.some(st => st && st.on !== false)) return err('Zincirde açık adım yok');
+    const name = String(c.name || '').trim();
+    return fxJob('chain', 'Zincir uygulanıyor', name ? 'Zincir: ' + name : 'Zincir', a, b, steps);
+  },
+  importDrop: file => AX.importBlob(file),
   previewAB: orig => { previewOrig = !!orig; },
   job: () => J({busy, label:busyLabel, p:progress}),
   cancelJob: () => { cancel = true; },
@@ -1520,7 +1817,12 @@ const AX = window.AX = {
       const label = ('Ses yüksekliği ' + target.toFixed(1) + ' LUFS').replace('.', ',');
       if(Math.abs(gainDb) < 0.05 && !limit) return {from:U.integrated, to:U.integrated, gainDb:0, limited:false, tp:U.truePeak, unchanged:true};
       if(!limit){ cur.commit(label, cur.withRegions([r], g)); cur.saveSoon(); }
-      else await replaceProcessed(label, r[0], r[1], 0, async (e, A, B, out) => { await D.gainLimit(e, A, B, sr, g, ceil, (bb, o, n) => out.append(bb, o, n), f => prog(0.8 + 0.15 * f)); });
+      else await replaceProcessed(label, r[0], r[1], 0, async (e, A, B, out) => {
+        // limiter with true-peak check (ceiling lowered and redone if the measured true peak is above the target)
+        const lr = await limitTp(e, A, B, A, B, sr, gainDb, ceilDb, () => new FxTmp(A), f => prog(0.8 + 0.15 * f));
+        const buf = new Float32Array(32768); for(let pos = A; pos < B;){ const c = Math.min(buf.length, B - pos); lr.reader.read(pos, buf, 0, c); out.append(buf, 0, c); pos += c; }
+        lr.tmp.dispose();
+      });
       const V = await D.loudness(cur.edl(), r[0], r[1], sr, 1, f => prog(0.9 + 0.1 * f));
       return {from:U.integrated, to: isFinite(V.integrated) ? V.integrated : -240, gainDb, limited:limit, tp:V.truePeak};
     }); },

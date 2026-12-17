@@ -486,6 +486,60 @@ html,body{background:var(--bg)}
 .splash .mark{display:flex;flex-direction:column;align-items:center;gap:18px}
 .splash svg{width:74px;height:118px;overflow:visible}
 .splash path{stroke-dasharray:1;stroke-dashoffset:1;animation:spDraw .9s cubic-bezier(.65,0,.35,1) .15s forwards}
+
+/* ===== 0.6.0 efekt sayfaları (EQ, Dinamik, Sert S, Kırpılma, DC, Zincir) ===== */
+.fxcv{display:block;width:100%;height:160px;border-radius:12px;background:#101217;border:1px solid var(--line);touch-action:none;margin:4px 0 8px}
+.fxcv.sq{height:180px}
+@media (orientation:landscape) and (max-height:600px){.fxcv{height:120px}.fxcv.sq{height:130px}}
+.chips{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin:2px 0 8px;padding:1px 0 2px}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:none;height:32px;padding:0 12px;border-radius:16px;background:var(--raise);border:1px solid var(--line2);font-size:12.5px;color:var(--text);white-space:nowrap;display:flex;align-items:center;gap:4px}
+.chip.on{border-color:var(--wave);color:var(--wave);background:rgba(47,224,192,.10)}
+.chip.add{color:var(--muted);border-style:dashed}
+.chip.user{font-style:italic}
+.chip .ic.s{width:14px;height:14px}
+.bands{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;margin:2px 0 4px}
+.bands button{height:42px;border-radius:10px;background:var(--raise);border:1px solid var(--line);font-size:10.5px;color:var(--muted);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;line-height:1.15;white-space:nowrap;overflow:hidden}
+.bands button b{font-size:12.5px;color:var(--text);font-weight:600}
+.bands button.on{border-color:var(--wave);box-shadow:inset 0 0 0 1px var(--wave)}
+.bands button.off b{color:var(--dim)}
+.grm{display:flex;align-items:center;gap:10px;margin:2px 0;font-size:12.5px;color:var(--muted)}
+.grm .grb{flex:1;height:10px;border-radius:5px;background:var(--line2);overflow:hidden;position:relative}
+.grm .grb i{position:absolute;left:0;top:0;bottom:0;width:0;background:var(--amber)}
+.grm b{min-width:64px;text-align:right;color:var(--text);font-weight:600}
+.steps{margin-top:2px}
+.srow{display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}
+.srow .sn{flex:1;min-width:0}
+.srow .sn b{display:block;font-size:14px;font-weight:600}
+.srow .sn small{display:block;color:var(--muted);font-size:12px}
+.srow .sopts{display:flex;gap:6px;flex-wrap:wrap}
+.srow select.field{margin-top:4px;height:32px;max-width:100%;font-size:13px}
+.srow .mv{width:30px;height:32px;border-radius:8px;display:grid;place-items:center;color:var(--muted);flex:none}
+.srow .mv .ic{width:18px;height:18px}
+.srow .mv:disabled{opacity:.25}
+.srow .mv:active{background:var(--raise2)}
+.srow.off .sn{opacity:.45}
+.res{background:var(--raise);border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:13.5px;line-height:1.5;margin:8px 0}
+.keys{display:grid;grid-template-columns:auto 1fr;gap:8px 12px;align-items:center;font-size:13.5px}
+kbd{justify-self:start;font:600 12px/1 ui-monospace,Menlo,Consolas,monospace;background:var(--raise2);border:1px solid var(--line2);border-bottom-width:2px;border-radius:6px;padding:5px 7px;white-space:nowrap;color:var(--text)}
+.dropov{position:fixed;inset:0;z-index:90;background:rgba(8,9,12,.78);display:grid;place-items:center;pointer-events:none}
+.dropov div{border:2px dashed var(--wave);border-radius:20px;padding:30px 40px;display:flex;flex-direction:column;align-items:center;gap:8px;color:var(--text)}
+.dropov .ic{width:40px;height:40px;color:var(--wave)}
+.dropov small{color:var(--muted)}
+/* geniş pencere (masaüstü/web, >1100 px): araç sütunu genişler, paneller araç sütununa oturur ve dalgayı örtmez.
+   Telefon dikey/yatay düzenleri bu kuraldan etkilenmez. */
+@media (orientation:landscape) and (min-width:1101px) and (min-height:601px){
+  #editor{grid-template-columns:minmax(0,1fr) 400px}
+  .toolrow{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .sheet{width:400px;top:var(--topH,52px);bottom:var(--transH,80px);border-radius:0;border-top:1px solid var(--line2);border-bottom:1px solid var(--line2);padding-top:0;box-shadow:-10px 0 28px rgba(0,0,0,.35)}
+  #scrim{background:transparent;pointer-events:none}
+  .jobbar{width:400px}
+  .sheet.on ~ .toast{top:auto;bottom:calc(var(--transH,80px) + 16px)}
+  .toast.top{top:auto;bottom:calc(var(--transH,80px) + 16px);left:calc(50% - 200px)}
+  .clock{font-size:34px}
+  .tool:hover,.zb:hover,.iconbtn:hover,.chip:hover,.pill:hover,.tb:hover,.hrow:hover,.menu button:hover{background:var(--raise2)}
+  .btn:hover{filter:brightness(1.12)}
+}
 .splash .word{font-size:34px;font-weight:650;letter-spacing:.5px;color:var(--text);opacity:0;transform:translateY(8px);animation:spUp .5s ease .85s forwards}
 .splash .tag{font-size:14px;color:var(--muted);opacity:0;transform:translateY(8px);animation:spUp .5s ease 1.05s forwards;margin-top:-10px}
 .splash .meter{display:flex;gap:4px;height:18px;align-items:flex-end;opacity:0;animation:spFade .3s ease 1.1s forwards}
@@ -502,8 +556,6 @@ html,body{background:var(--bg)}
   #home > *{width:100%;max-width:980px;margin-left:auto;margin-right:auto}
   .sheet{max-width:560px;margin-left:auto;margin-right:auto}
 }
-.dropov{position:fixed;inset:0;z-index:90;display:none;align-items:center;justify-content:center;background:rgba(11,12,16,.82);border:2px dashed var(--wave);border-radius:18px;margin:10px;pointer-events:none;font-size:18px;color:var(--text);gap:12px}
-.dropov.on{display:flex}
 .updbar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(16px + env(safe-area-inset-bottom));z-index:80;display:flex;align-items:center;gap:12px;padding:10px 12px 10px 16px;border-radius:14px;background:var(--raise2);border:1px solid var(--line2);box-shadow:0 8px 30px rgba(0,0,0,.45);font-size:13px}
 .updbar button{padding:7px 12px;border-radius:10px;background:var(--accent);color:#fff;font-weight:600}
 .updbar button.x{background:none;color:var(--muted);padding:7px}
@@ -586,6 +638,15 @@ html,body{background:var(--bg)}
     <symbol id="i-share" viewBox="0 0 24 24"><circle cx="18" cy="5.5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="18.5" r="2.5"/><path d="m8.2 10.8 7.6-4.1M8.2 13.2l7.6 4.1"/></symbol>
     <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 4v11"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M5 19.5h14"/></symbol>
     <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></symbol>
+    <symbol id="i-eq" viewBox="0 0 24 24"><path d="M3 15c2.5 0 3.5-7 6-7s3.5 9 6 9 3-5 6-5"/><path d="M3 20h18" opacity=".45"/></symbol>
+    <symbol id="i-dyn" viewBox="0 0 24 24"><path d="M4 4v16h16" opacity=".45"/><path d="M4 20 12 12l8-3.5"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-deess" viewBox="0 0 24 24"><path d="M15.5 7.2c-.8-1.3-2.1-2-3.6-2-2 0-3.6 1.1-3.6 2.9 0 4 7.7 2.4 7.7 6.9 0 2-1.8 3.4-4.1 3.4-1.7 0-3.3-.8-4.1-2.2"/><path d="M4 21 20 3" stroke-width="1.6" opacity=".55"/></symbol>
+    <symbol id="i-declip" viewBox="0 0 24 24"><path d="M2.5 14c1.5 0 2-6 3.5-6h3c1.5 0 2 10 3.5 10s2-5 3.5-5 2 3 3.5 3h1"/><path d="M6 8c.7-3 2.3-3 3 0" stroke-dasharray="1.4 1.6"/><path d="M3 5h18" opacity=".45"/></symbol>
+    <symbol id="i-dc" viewBox="0 0 24 24"><path d="M3 8.5c2-4 4-4 6 0s4 4 6 0 4-4 6 0"/><path d="M3 18h18" opacity=".45"/><path d="M12 12.5v5M9.8 15.3 12 17.5l2.2-2.2"/></symbol>
+    <symbol id="i-chain" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-kbd" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M9.5 10h.01M13 10h.01M16.5 10h.01M7.5 14h9"/></symbol>
     <symbol id="i-logo" viewBox="30 -12 140 224"><path d="M53.5 120 A15.5 15.5 0 0 0 69 104.5 V18.2 A15.5 15.5 0 0 1 100 18.2 V95.7 M100 104.3 V181.8 A15.5 15.5 0 0 0 131 181.8 V95.5 A15.5 15.5 0 0 1 146.5 80" fill="none" stroke="url(#lg)" stroke-width="15.2"/></symbol>
     <linearGradient id="lg" gradientUnits="userSpaceOnUse" x1="0" y1="-10" x2="0" y2="210"><stop offset="0" stop-color="#b39dff"/><stop offset="1" stop-color="#6f3cff"/></linearGradient>
   </defs>
@@ -926,7 +987,7 @@ function sheetSel(){
     <div class="row" style="margin-top:0"><label>Başlangıç</label></div>${nud('a')}
     <div class="row"><label>Bitiş</label></div>${nud('b')}
     <div class="row"><label>Süre</label><span class="v num" id="sLenV"></span></div>
-    <div class="hint">Düğmeler milisaniye kaydırır; zamanı yazıp “Tamam”a da basabilirsiniz. Kesme, silme ve kopyalamada kenarlar en yakın sıfır geçişe (±3 ms) çekilir, tık oluşmaz.</div>
+    <div class="hint">Düğmeler milisaniye kaydırır; zamanı yazıp “Tamam”a da basabilirsiniz. ${S.settings.zeroSnap!==false ? 'Kesme, silme, kopyalama ve susturmada kenarlar en yakın sıfır geçişe (±2 ms) çekilir, tık oluşmaz.' : 'Sıfır geçişe yapışma kapalı (Ayarlar › Düzenleme).'}</div>
     <div class="btns"><button class="btn" id="sPlay">${ic('play')}Dinle</button><button class="btn pri" id="sOk">Tamam</button></div>`, null, true);
   const show = ()=>{ $('sA').value = f(S.sel.a); $('sB').value = f(S.sel.b); $('sLenV').textContent = f(S.sel.b - S.sel.a); updateButtons(); draw(); };
   show();
@@ -1005,8 +1066,14 @@ const TOOLS = {
     {id:'hum', l:'Uğultu/gürleme', i:'hum', need:'audio', acc:1, fn:()=>sheetHum()},
     {id:'spot', l:'Spektral onar', i:'spot', need:'audio', acc:1, fn:()=>sheetSpot()},
     {id:'shrink', l:'Boşluk kısalt', i:'shrink', need:'audio', acc:1, fn:()=>sheetTrunc()},
+    {id:'declip', l:'Kırpılma onar', i:'declip', need:'audio', acc:1, fn:()=>sheetDeclip()},
+    {id:'dc', l:'DC ofset', i:'dc', need:'audio', acc:1, fn:()=>sheetDc()},
   ],
   level:[
+    {id:'eq', l:'EQ', i:'eq', need:'audio', acc:1, fn:()=>sheetEq()},
+    {id:'dyn', l:'Dinamik', i:'dyn', need:'audio', acc:1, fn:()=>sheetDyn()},
+    {id:'deess', l:'Sert S', i:'deess', need:'audio', acc:1, fn:()=>sheetDeess()},
+    {id:'chain', l:'Zincir', i:'chain', need:'audio', acc:1, fn:()=>sheetChain()},
     {id:'norm', l:'Normalleştir', i:'norm', need:'audio', acc:1, fn:()=>sheetNorm()},
     {id:'gain', l:'Gain', i:'gain', need:'audio', acc:1, fn:()=>sheetGain()},
     {id:'fin', l:'Yumuşak giriş', i:'fin', need:'sel', fn:()=>runJob(AX.fade(S.sel.a, S.sel.b, true))},
@@ -1020,13 +1087,19 @@ const TOOL_HELP = {
   del:'Seçimi siler; kenarlar tık olmasın diye yumuşak birleşir.', crop:'Seçim dışında kalan her şeyi siler.', mute:'Seçimi sessizleştirir; süre değişmez.',
   gap:'İmlece belirli uzunlukta sessizlik ekler.', script:'Teleprompter metni: kayıt ekranında cümle cümle akar.',
   noise:'Sabit arka plan gürültüsünü (fan, klima, hışırtı) azaltır. Önce sessiz bir bölümden örnek alır.',
-  breath:'Nefesleri bulur; tek tek seçip kısar ya da susturursunuz.', heal:'Seçilen bölümü çevresindeki sese göre yeniden oluşturur (Audition’daki Otomatik Onar gibi).',
+  breath:'Nefesleri bulur; tek tek seçip kısar ya da susturursunuz.', heal:'Seçilen bölümü çevresindeki sese göre yeniden oluşturur.',
   click:'Ağız şapırtısı ve dijital tıkları otomatik bulup onarır.', hum:'Şebeke uğultusunu (50/60 Hz) ve 80 Hz altı gürlemeyi siler.',
   shrink:'Cümle aralarındaki uzun sessizlikleri kısaltır.', norm:'En yüksek tepeyi hedef seviyeye (ör. −3 dB) getirir.',
   gain:'Sesi belirli dB kadar yükseltir ya da alçaltır.', fin:'Seçimin başını sessizlikten yumuşakça açar.', fout:'Seçimin sonunu yumuşakça kapatır.',
   meter:'Tepe, ortalama, gürültü tabanı ve LUFS ses yüksekliğini ölçer; teslim ölçütleriyle karşılaştırır.',
   spot:'Spektrumda seçtiğiniz kutuyu (zaman × frekans) onarır: ağız sesi, tık, telefon sesi gibi tek bir sesi konuşmaya dokunmadan siler.',
-  loud:'Algılanan ses yüksekliğini (LUFS) podcast, yayın ya da akış hedefine getirir; tepeler sınırlanır.'
+  loud:'Algılanan ses yüksekliğini (LUFS) podcast, yayın ya da akış hedefine getirir; tepeler sınırlanır.',
+  eq:'5 bantlı ekolayzır: gürlemeyi keser, sesi netleştirir; hazır ayarlar ve kendi ayarlarınız.',
+  dyn:'Kompresör ve expander: ses seviyesini dengeler, cümle aralarındaki oda sesini indirir.',
+  deess:'Keskin “s, ş, ç, z” seslerini yalnızca belirdikleri anda kısar.',
+  chain:'Kayıtlı işlem sırasını (ör. DC → EQ → Dinamik → Sert S → LUFS) tek dokunuşla, tek geri alma adımı olarak uygular.',
+  declip:'Aşırı yüklenip düz kesilmiş tepeleri bulup yeniden çizer; gerekirse kazancı sığacak kadar düşürür.',
+  dc:'Dalganın sıfır çizgisinden kaymasını (DC ofset) giderir.'
 };
 function renderTools(){
   const row = $('toolrow');
@@ -1119,6 +1192,7 @@ function resize(){
   overDirty = true; peaksCache = null;
   clampView();
   vmDraw();
+  wideVars();
 }
 // Kaydın başı (0) ve sonu ekran kenarından EDGE px içeride durabilir; böylece parmak/imleç kenara
 // ulaşmadan başa/sona kadar seçim yapılabilir. Bu boşluk dalga zemininin rengindedir (içine çizim yapılmaz).
@@ -1427,7 +1501,21 @@ function endPtr(e){
 }
 wave.addEventListener('pointerup', endPtr);
 wave.addEventListener('pointercancel', endPtr);
-wave.addEventListener('wheel', e=>{ e.preventDefault(); if(e.ctrlKey||Math.abs(e.deltaY)>Math.abs(e.deltaX)) zoomAt(e.deltaY>0?1.25:0.8, localX(e)); else { S.start += e.deltaX*S.spp; clampView(); draw(); } }, {passive:false});
+// tekerlek: kaydır; Ctrl/Cmd (ve dokunmatik yüzey kıstırma) = fare konumunda yakınlaştır; Shift = dikey ölçek
+let vzAcc = 0;
+wave.addEventListener('wheel', e=>{
+  e.preventDefault();
+  const unit = e.deltaMode===1 ? 30 : e.deltaMode===2 ? 300 : 1;
+  if(e.ctrlKey || e.metaKey){ zoomAt(clamp(Math.pow(1.0022, e.deltaY*unit), 0.5, 2), localX(e)); return; }
+  if(e.shiftKey){
+    if(S.spec) return;
+    vzAcc += (e.deltaY || e.deltaX)*unit;
+    if(Math.abs(vzAcc) >= 60){ S.vz = clamp(vzAcc < 0 ? S.vz*2 : S.vz/2, 1, 16); vzAcc = 0; $('vzTxt').textContent = '×'+S.vz; draw(); }
+    return;
+  }
+  const d = (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY)*unit;
+  S.start += d*S.spp; clampView(); draw();
+}, {passive:false});
 let edgeRaf = 0;
 function edgeScroll(){
   if(edgeRaf) return;
@@ -2066,6 +2154,7 @@ $('eMore').onclick = ()=>popMenu($('eMore'), [
   {label:'Orijinal kayda dön', icon:'undo', fn:()=>revertOriginal()},
   {label:'Depolama ve yer açma', icon:'storage', fn:()=>sheetStorage()},
   {label:'Kısa tanıtım', icon:'help', fn:()=>showIntro(true)},
+  ...(matchMedia('(hover:hover) and (pointer:fine)').matches ? [{label:'Klavye kısayolları', icon:'kbd', fn:()=>showKeys()}] : []),
   {label:'Dosya aç', icon:'folder', fn:()=>AX.importFile()},
   {label:'Ayarlar', icon:'sliders', fn:()=>openSettings()},
   {label:'Projeyi kapat', icon:'back', fn:()=>goHome()},
@@ -2128,6 +2217,12 @@ function onJob(ev){
     case 'fade': toast('Uygulandı'); break;
     case 'dehum': toast('Uğultu/gürleme temizlendi · önceki hali için Geri al'); break;
     case 'truncSilence': toast(r.count? r.count+' boşluk kısaltıldı · '+fmtDur(r.removed, S.sr)+' kazanıldı' : 'Kısaltılacak uzun boşluk yok', 3200); if(r.count) S.sel=null; break;
+    case 'eq': toast('EQ uygulandı · önceki hali için Geri al'); break;
+    case 'comp': toast('Dinamik işlendi · önceki hali için Geri al'); break;
+    case 'deess': toast('Sert S’ler azaltıldı · önceki hali için Geri al'); break;
+    case 'dc': toast(r.unchanged ? 'DC ofset yok denecek kadar küçük ('+dbs(r.dcDb)+' dBFS) · kayıt değişmedi' : 'DC ofset giderildi ('+dbs(r.dcDb)+' dBFS)', 3400); break;
+    case 'declip': toast(r.runs ? r.runs+' kırpılmış bölüm onarıldı'+(r.gainDb < -0.01 ? ' · sığması için kazanç '+dbs(r.gainDb)+' dB düşürüldü' : '') : 'Kırpılma bulunamadı', 4600); break;
+    case 'chain': toast('Zincir uygulandı · Geri al ile tek adımda dönülür', 3400); break;
     case 'preview': S.playing = true; S.ppos = r.a; setPlayIcon(); pollPlay(); vmLoop(); S.ab = false; abUpd(true); break;
   }
   if(cb) cb(ev);
@@ -2163,18 +2258,20 @@ function sheetNoise(){
     <div class="step" style="margin-top:14px"><i>2</i><div><b>Azalt</b>${tgtHtml}
       <div class="row"><label>Azaltma miktarı</label><span class="v num" id="nRedV"></span></div><input type="range" id="nRed" min="3" max="30" step="1" value="${S.settings.nrRed||12}">
       <div class="row"><label>Hassasiyet</label><span class="v num" id="nSensV"></span></div><input type="range" id="nSens" min="0" max="15" step="0.5" value="${S.settings.nrSens||6}">
+      <div class="set-row" style="padding:10px 0 2px"><label>Müzikal gürültüyü azalt<small>Temizlikten sonra kalan “cıvıltılı, sulu” artıkları azaltan daha yumuşak yöntem. Biraz daha yavaştır.</small></label><button class="switch ${S.settings.nrMmse===true?'on':''}" id="nMmse" aria-pressed="${S.settings.nrMmse===true}"></button></div>
       <div class="hint">Önce düşük değerle deneyin. Fazla azaltma sesi “metalik” yapar. Hassasiyet arttıkça daha çok şey gürültü sayılır.<br>İsterseniz kayıttan önce oda sesini otomatik alıp temizliği kayıttan sonra kendiliğinden uygulatabilirsiniz: Ayarlar › Gürültü.</div>
       <div class="btns"><button class="btn" id="nPrev" ${have?'':'disabled'}>${ic('headset')}Dinle</button><button class="btn pri" id="nApply" ${have?'':'disabled'}>Uygula</button></div>
     </div></div>`);
   bindRange('nRed', v=>v+' dB'); bindRange('nSens', v=>v.toFixed(1).replace('.',',')+' dB');
-  const prm = ()=>{ const red=+$('nRed').value, sens=+$('nSens').value; S.settings.nrRed=red; S.settings.nrSens=sens; AX.setSettings(JSON.stringify({nrRed:red,nrSens:sens})); return {red,sens}; };
+  const prm = ()=>{ const red=+$('nRed').value, sens=+$('nSens').value; S.settings.nrRed=red; S.settings.nrSens=sens; AX.setSettings(JSON.stringify({nrRed:red,nrSens:sens})); return {red,sens,mmse:S.settings.nrMmse===true}; };
+  $('nMmse').onclick = e=>{ const on = !e.currentTarget.classList.contains('on'); e.currentTarget.classList.toggle('on', on); e.currentTarget.setAttribute('aria-pressed', on); S.settings.nrMmse = on; AX.setSettings(JSON.stringify({nrMmse:on})); };
   $('nProf').onclick = ()=>{
     const a = selOk? s.a:0, b = selOk? s.b:0;
     runJob(AX.noiseProfile(a,b), ev=>{ if(ev.ok){ toast(ev.result.auto? 'En sessiz bölüm bulundu ve örnek alındı':'Gürültü örneği alındı'); if(ev.result.auto){ S.sel={a:ev.result.a,b:ev.result.b}; } S.nTgt='all'; S.nTgtKey=S.sel? S.sel.a+':'+S.sel.b : ''; sheetNoise(); draw(); } });
   };
   if(s) segBind('nTgt', v=>{ S.nTgt=v; sheetNoise(); });
   $('nPrev').onclick = ()=>{ const p=prm(); const [a,b]=tRange(); runJob(AX.preview('noiseReduce', a, b, JSON.stringify(p))); };
-  $('nApply').onclick = ()=>{ const p=prm(); const [a,b]=tRange(); stopPlay(); closeSheet(); runJob(AX.noiseReduce(a, b, p.red, p.sens)); };
+  $('nApply').onclick = ()=>{ const p=prm(); const [a,b]=tRange(); stopPlay(); closeSheet(); runJob(AX.noiseReduce(a, b, p.red, p.sens, JSON.stringify({mmse:p.mmse}))); };
 }
 
 // ---- breath ----
@@ -2418,6 +2515,540 @@ function doAnalyze(){
   });
 }
 
+// =====================================================================================
+// 0.6.0 efektler: EQ, Dinamik, Sert S, Kırpılma onar, DC ofset, Zincir
+// Köprü sözleşmesi: docs/KOPRU-YENI.md. Hazır ayar değerleri yalnızca FX_PRESETS / CHAIN_BUILTIN içinde.
+// =====================================================================================
+const EQ_TYPES = [   // [kod, ad, kazançlı mı]
+  [0, 'Alçak kesim 12 dB', false], [5, 'Alçak kesim 24 dB', false], [1, 'Alçak raf', true],
+  [2, 'Tepe (çan)', true], [3, 'Yüksek raf', true], [4, 'Yüksek kesim 12 dB', false]
+];
+const eqHasGain = t => t===1 || t===2 || t===3;
+const eqTypeName = t => (EQ_TYPES.find(x=>x[0]===t)||[0,'?'])[1];
+const FX_PRESETS = {
+  eq: [   // bands: [tip, Hz, kazanç dB, Q] — tipler: 0 HPF12, 1 alçak raf, 2 tepe, 3 yüksek raf, 4 LPF12, 5 HPF24
+    {id:'netlik', n:'Netlik', v:{bands:[[0,80,0,0.707],[2,3000,2,1],[2,250,-2,1.2]]}},
+    {id:'gurleme', n:'Gürleme kes', v:{bands:[[5,90,0,0.707]]}},
+    {id:'yakinlik', n:'Yakınlık etkisini azalt', v:{bands:[[1,200,-4,0.5]]}}
+  ],
+  comp: [ // thr dB, ratio :1, knee dB, atk/rel ms, makeup dB, rms (false = tepe), expThr dB, expRatio (1 = expander kapalı)
+    {id:'hafif', n:'Hafif konuşma', v:{thr:-20, ratio:2, knee:6, atk:10, rel:120, makeup:3, rms:true, expThr:-60, expRatio:1}},
+    {id:'yayin', n:'Yayın/reklam', v:{thr:-24, ratio:4, knee:6, atk:5, rel:80, makeup:6, rms:true, expThr:-60, expRatio:1}},
+    {id:'oda', n:'Oda tabanını indir', v:{thr:-20, ratio:1, knee:6, atk:3, rel:120, makeup:0, rms:true, expThr:-50, expRatio:3}}
+  ],
+  deess: [ // thr dB, center Hz, bw Hz, multi (false = geniş bant), maxRed dB
+    {id:'erkek', n:'Erkek ses', v:{thr:-28, center:5500, bw:4000, multi:true, maxRed:10}},
+    {id:'kadin', n:'Kadın ses', v:{thr:-28, center:7000, bw:5000, multi:true, maxRed:8}}
+  ]
+};
+const CHAIN_STEPS = {   // zincire eklenebilen adımlar ve varsayılan değerleri
+  dehum:{n:'Uğultu', d:()=>({f0:50, harm:8, lowCut:true})},
+  declick:{n:'Ağız/klik', d:()=>({sens:0.5})},
+  dc:{n:'DC ofset', d:()=>({})},
+  eq:{n:'EQ', pre:'eq', d:()=>({pre:'netlik'})},
+  comp:{n:'Dinamik', pre:'comp', d:()=>({pre:'hafif'})},
+  deess:{n:'Sert S', pre:'deess', d:()=>({pre:'erkek'})},
+  norm:{n:'Normalleştir', d:()=>({db:-3})},
+  lufs:{n:'Ses yüksekliği (LUFS)', d:()=>({target:-16, ceil:-1})}
+};
+const CHAIN_BUILTIN = [
+  {id:'temel', n:'Seslendirme temel', builtin:true, steps:[
+    {t:'dc', on:true}, {t:'eq', on:true, pre:'gurleme'}, {t:'comp', on:true, pre:'hafif'},
+    {t:'deess', on:true, pre:'erkek'}, {t:'lufs', on:true, target:-16, ceil:-1}]}
+];
+const EQ_NBANDS = 5;
+const EQ_DEFAULT = ()=>[
+  {on:false, t:0, f:80, g:0, q:0.707}, {on:false, t:1, f:150, g:0, q:0.707}, {on:false, t:2, f:250, g:0, q:1},
+  {on:false, t:2, f:3000, g:0, q:1}, {on:false, t:3, f:8000, g:0, q:0.707}];
+const COMP_DEFAULT = ()=>Object.assign({}, FX_PRESETS.comp[0].v);
+const DEESS_DEFAULT = ()=>Object.assign({}, FX_PRESETS.deess[0].v);
+const fxCopy = o => JSON.parse(JSON.stringify(o));
+const num = (v, d) => { const s = (d==null ? String(Math.round(v*10)/10) : v.toFixed(d)); return s.replace('.', ',').replace('-', '−'); };
+const hzTxt = f => f>=1000 ? num(f/1000, f>=10000?1:(f%1000===0?0:1))+' kHz' : Math.round(f)+' Hz';
+function fxSave(o){ AX.setSettings(JSON.stringify(o)); Object.assign(S.settings, o); }
+function userPresets(kind){ const u = S.settings.fxUser || {}; return Array.isArray(u[kind]) ? u[kind] : []; }
+function allPresets(kind){ return FX_PRESETS[kind].concat(userPresets(kind)); }
+function findPreset(kind, id){ return allPresets(kind).find(p=>p.id===id); }
+/** Hazır ayar şeridi: dokununca uygular; uzun basınca (kullanıcınınsa) siler. "+ Kaydet" ile ad verip saklar. */
+function presetChips(kind, curId){
+  return `<div class="chips" id="pc_${kind}">${allPresets(kind).map(p=>`<button class="chip ${p.id===curId?'on':''} ${p.u?'user':''}" data-id="${esc(p.id)}">${esc(p.n)}</button>`).join('')}<button class="chip add" data-add="1">${ic('plus','s')}Kaydet</button></div>`;
+}
+function bindPresetChips(kind, getV, apply, reopen){
+  const el = $('pc_'+kind); if(!el) return;
+  el.querySelectorAll('.chip').forEach(b=>{
+    let lp = 0, long = false;
+    if(!b.dataset.add && b.classList.contains('user')){
+      b.addEventListener('pointerdown', ()=>{ long = false; clearTimeout(lp); lp = setTimeout(()=>{ long = true; vib(); delPreset(kind, b.dataset.id, reopen); }, 560); });
+      ['pointerup','pointerleave','pointercancel'].forEach(t=>b.addEventListener(t, ()=>clearTimeout(lp)));
+      b.addEventListener('contextmenu', e=>{ e.preventDefault(); if(!long) delPreset(kind, b.dataset.id, reopen); long = true; });
+    }
+    b.onclick = ()=>{
+      if(long){ long = false; return; }
+      if(b.dataset.add){ nameDialog('Hazır ayarı kaydet', '', n=>{ const u = fxCopy(S.settings.fxUser||{}); u[kind] = (u[kind]||[]).filter(p=>p.n!==n); const id = 'u'+Date.now().toString(36); u[kind].push({id, n, u:true, v:getV()}); fxSave({fxUser:u}); toast('“'+n+'” kaydedildi · silmek için basılı tutun'); reopen(id); }); return; }
+      const p = findPreset(kind, b.dataset.id); if(!p) return;
+      el.querySelectorAll('.chip').forEach(x=>x.classList.toggle('on', x===b));
+      apply(fxCopy(p.v), p.id);
+    };
+  });
+}
+function delPreset(kind, id, reopen){
+  const p = userPresets(kind).find(x=>x.id===id); if(!p) return;
+  confirmDialog('Hazır ayar silinsin mi?', '“'+p.n+'” silinecek.', 'Sil', ()=>{ const u = fxCopy(S.settings.fxUser||{}); u[kind] = (u[kind]||[]).filter(x=>x.id!==id); fxSave({fxUser:u}); reopen(); });
+}
+function nameDialog(title, val, fn){
+  dialog(`<h3>${esc(title)}</h3><input class="field" id="dName" maxlength="40" placeholder="Ad" value="${esc(val)}"><div class="btns"><button class="btn" id="dNo">Vazgeç</button><button class="btn pri" id="dYes">Kaydet</button></div>`, ()=>{
+    const inp = $('dName'); setTimeout(()=>{ inp.focus(); inp.select(); }, 50);
+    const ok = ()=>{ const n = inp.value.trim(); if(!n){ toast('Bir ad yazın'); return; } closeDialog(); fn(n); };
+    $('dNo').onclick = closeDialog; $('dYes').onclick = ok; inp.onkeydown = e=>{ if(e.key==='Enter') ok(); };
+  });
+}
+// ---- canvas yardımcıları ----
+function fxCanvas(id){
+  const cv = $(id); if(!cv) return null;
+  const d = window.devicePixelRatio||1, w = cv.clientWidth, h = cv.clientHeight;
+  if(cv.width !== Math.round(w*d) || cv.height !== Math.round(h*d)){ cv.width = Math.round(w*d); cv.height = Math.round(h*d); }
+  const c = cv.getContext('2d'); c.setTransform(d,0,0,d,0,0); c.clearRect(0,0,w,h);
+  return {c, w, h};
+}
+// ---- önizleme + kazanç azaltma göstergesi ----
+let grRaf = 0, grShow = 0;
+function fxPreview(op, params, kind){
+  const [a,b] = targetRange();
+  S.gr = null;
+  runJob(AX.preview(op, a, b, JSON.stringify(params)), ev=>{
+    if(!ev.ok || !ev.result) return;
+    const fx = ev.result.fx; S.gr = fx && fx.gr ? Object.assign({a:ev.result.a, kind}, fx.gr) : null;
+    if(S.gr) grLoop();
+  });
+}
+function grLoop(){
+  cancelAnimationFrame(grRaf);
+  const tick = ()=>{
+    const bar = $('grBar'), val = $('grVal');
+    if(!bar || !S.gr){ return; }
+    let v = 0;
+    if(S.playing && S.ppos >= 0 && !S.ab){
+      const arr = S.gr[S.gr.kind] || S.gr.comp || S.gr.deess || [];
+      const i = Math.floor((S.ppos - S.gr.a) / S.gr.hop);
+      v = i>=0 && i<arr.length ? arr[i] : 0;
+    }
+    grShow = v >= grShow ? v : Math.max(v, grShow - 0.6);   // hızlı yükselir, yavaş iner
+    bar.style.width = Math.min(100, grShow/20*100)+'%';
+    val.textContent = grShow > 0.05 ? '−'+num(grShow, 1)+' dB' : '0 dB';
+    if(S.playing || grShow > 0.05) grRaf = requestAnimationFrame(tick);
+  };
+  grRaf = requestAnimationFrame(tick);
+}
+const grMeterHtml = l => `<div class="grm"><span>${l||'Kazanç azaltma'}</span><div class="grb"><i id="grBar"></i></div><b class="num" id="grVal">0 dB</b></div>`;
+function fxApply(call, after){ stopPlay(); closeSheet(); runJob(call, after); }
+
+// ---------------- EQ ----------------
+function eqState(){
+  if(!S.eq){ const sv = S.settings.fxEq; S.eq = {bands: sv && Array.isArray(sv.bands) && sv.bands.length===EQ_NBANDS ? fxCopy(sv.bands) : EQ_DEFAULT(), sel:0, pre:sv&&sv.pre||''}; }
+  return S.eq;
+}
+function eqFromPreset(v){ const b = EQ_DEFAULT(); v.bands.slice(0, EQ_NBANDS).forEach((x,i)=>{ b[i] = {on:true, t:x[0], f:x[1], g:x[2], q:x[3]||0.707}; }); return b; }
+function eqWire(bands){ return bands.filter(b=>b.on).map(b=>[b.t, Math.round(b.f*10)/10, Math.round(b.g*10)/10, Math.round(b.q*1000)/1000]); }
+// RBJ biquad genlik yanıtı: AX.eqCurve yoksa/başarısızsa yalnızca çizim için yedek
+function eqCurveJS(bands, sr, fs){
+  const one = (type, f0, g, q, f)=>{
+    const A = Math.pow(10, g/40), w0 = 2*Math.PI*f0/sr, c = Math.cos(w0), s = Math.sin(w0), al = s/(2*q); let b0,b1,b2,a0,a1,a2;
+    if(type===0||type===5){ b0=(1+c)/2; b1=-(1+c); b2=b0; a0=1+al; a1=-2*c; a2=1-al; }
+    else if(type===4){ b0=(1-c)/2; b1=1-c; b2=b0; a0=1+al; a1=-2*c; a2=1-al; }
+    else if(type===2){ b0=1+al*A; b1=-2*c; b2=1-al*A; a0=1+al/A; a1=-2*c; a2=1-al/A; }
+    else { const sq = 2*Math.sqrt(A)*al, sg = type===1?1:-1;
+      b0 = A*((A+1)-sg*(A-1)*c+sq); b1 = sg*2*A*((A-1)-sg*(A+1)*c); b2 = A*((A+1)-sg*(A-1)*c-sq);
+      a0 = (A+1)+sg*(A-1)*c+sq; a1 = -sg*2*((A-1)+sg*(A+1)*c); a2 = (A+1)+sg*(A-1)*c-sq; }
+    const w = 2*Math.PI*f/sr, c1 = Math.cos(w), s1 = Math.sin(w), c2 = Math.cos(2*w), s2 = Math.sin(2*w);
+    const nr = b0+b1*c1+b2*c2, ni = -(b1*s1+b2*s2), dr = a0+a1*c1+a2*c2, di = -(a1*s1+a2*s2);
+    return 10*Math.log10((nr*nr+ni*ni)/(dr*dr+di*di)) * (type===5?2:1);
+  };
+  return fs.map(f=>bands.reduce((s,b)=>s+one(b[0], b[1], b[2], b[3]||0.707, f), 0));
+}
+const EQ_FMIN = 20, EQ_FMAX = 20000, EQ_DB = 18;
+let eqCurveCache = null;
+function eqCurve(bands){
+  const key = JSON.stringify(bands);
+  if(eqCurveCache && eqCurveCache.key===key) return eqCurveCache;
+  let r = null;
+  if(bands.length && AX.eqCurve){ try{ r = J(AX.eqCurve(JSON.stringify({bands, n:160, fmin:EQ_FMIN, fmax:EQ_FMAX}))); }catch(e){ r = null; } }
+  if(!r || r.ok===false || !r.f){
+    const sr = S.sr||48000, f1 = Math.min(EQ_FMAX, sr/2*0.999), fs = [];
+    for(let i=0;i<160;i++) fs.push(EQ_FMIN*Math.pow(f1/EQ_FMIN, i/159));
+    r = {f:fs, db: bands.length ? eqCurveJS(bands, sr, fs) : fs.map(()=>0)};
+  }
+  eqCurveCache = {key, f:r.f, db:r.db}; return eqCurveCache;
+}
+const eqX = (f, w)=> Math.log(f/EQ_FMIN)/Math.log(EQ_FMAX/EQ_FMIN)*w;
+const eqF = (x, w)=> EQ_FMIN*Math.pow(EQ_FMAX/EQ_FMIN, clamp(x/w, 0, 1));
+const eqY = (db, h)=> h/2 - db/EQ_DB*(h/2-8);
+const eqG = (y, h)=> -(y - h/2)/(h/2-8)*EQ_DB;
+function eqDraw(){
+  const E = eqState(), k = fxCanvas('eqCv'); if(!k) return;
+  const {c, w, h} = k;
+  c.font = '10px system-ui,sans-serif'; c.textBaseline = 'top';
+  c.strokeStyle = '#232733'; c.lineWidth = 1; c.fillStyle = '#5d6473';
+  for(const f of [50,100,200,500,1000,2000,5000,10000]){ const x = Math.round(eqX(f,w))+.5; c.beginPath(); c.moveTo(x,0); c.lineTo(x,h); c.stroke(); c.fillText(f>=1000? f/1000+'k' : f, x+3, h-13); }
+  for(const d of [-12,-6,0,6,12]){ const y = Math.round(eqY(d,h))+.5; c.strokeStyle = d===0 ? '#353b48' : '#1f232c'; c.beginPath(); c.moveTo(0,y); c.lineTo(w,y); c.stroke(); if(d) c.fillText((d>0?'+':'−')+Math.abs(d), 3, y-12); }
+  const cv = eqCurve(eqWire(E.bands));
+  c.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--wave').trim() || '#2fe0c0'; c.lineWidth = 2; c.beginPath();
+  cv.f.forEach((f,i)=>{ const x = eqX(f,w), y = clamp(eqY(cv.db[i],h), -2, h+2); i? c.lineTo(x,y) : c.moveTo(x,y); }); c.stroke();
+  E.bands.forEach((b,i)=>{
+    const x = eqX(b.f,w), y = eqY(eqHasGain(b.t) ? b.g : 0, h);
+    c.beginPath(); c.arc(x, y, i===E.sel ? 9 : 7, 0, Math.PI*2);
+    c.fillStyle = !b.on ? '#2a2f3a' : i===E.sel ? '#e9ebf1' : '#1a8f7c'; c.fill();
+    c.fillStyle = !b.on ? '#7a8191' : i===E.sel ? '#0d0e12' : '#fff'; c.textBaseline = 'middle'; c.textAlign = 'center'; c.font = '600 10px system-ui,sans-serif'; c.fillText(i+1, x, y+.5);
+    c.textAlign = 'left'; c.textBaseline = 'top'; c.font = '10px system-ui,sans-serif';
+  });
+}
+function sheetEq(keepSel){
+  const E = eqState();
+  if(keepSel==null) E.sel = Math.max(0, E.bands.findIndex(b=>b.on));
+  const b = E.bands[E.sel];
+  openSheet('EQ', `${targetLabel()}
+    ${presetChips('eq', E.pre)}
+    <canvas class="fxcv" id="eqCv" aria-label="EQ yanıt eğrisi"></canvas>
+    <div class="bands" id="eqBands">${E.bands.map((x,i)=>`<button data-i="${i}" class="${i===E.sel?'on':''} ${x.on?'':'off'}"><b>${i+1}</b><span class="num">${x.on? hzTxt(x.f) : 'kapalı'}</span></button>`).join('')}</div>
+    <div class="set-row" style="min-height:44px;padding:4px 0"><label>Bant ${E.sel+1}</label><select class="field" id="eqT">${EQ_TYPES.map(t=>`<option value="${t[0]}" ${t[0]===b.t?'selected':''}>${t[1]}</option>`).join('')}</select><button class="switch ${b.on?'on':''}" id="eqOn" aria-label="Bant açık"></button></div>
+    <div class="row"><label>Frekans</label><span class="v num" id="eqFV"></span></div><input type="range" id="eqF" min="0" max="1000" step="1">
+    <div id="eqGW"><div class="row"><label>Kazanç</label><span class="v num" id="eqGV"></span></div><input type="range" id="eqG" min="-18" max="18" step="0.5"></div>
+    <div id="eqQW"><div class="row"><label>Genişlik (Q)</label><span class="v num" id="eqQV"></span></div><input type="range" id="eqQ" min="0" max="1000" step="1"></div>
+    <div class="hint">Eğrideki noktaları sürükleyerek de ayarlayabilirsiniz (yatay: frekans, dikey: kazanç).</div>
+    <div class="btns"><button class="btn" id="eqPrev">${ic('headset')}Dinle</button><button class="btn pri" id="eqApply">Uygula</button></div>`);
+  const fPos = f=>Math.round(Math.log(f/EQ_FMIN)/Math.log(EQ_FMAX/EQ_FMIN)*1000), posF = p=>EQ_FMIN*Math.pow(EQ_FMAX/EQ_FMIN, p/1000);
+  const qPos = q=>Math.round(Math.log(q/0.3)/Math.log(10/0.3)*1000), posQ = p=>0.3*Math.pow(10/0.3, p/1000);
+  const syncCtl = ()=>{
+    const B = E.bands[E.sel];
+    $('eqF').value = fPos(B.f); $('eqFV').textContent = hzTxt(B.f);
+    $('eqG').value = B.g; $('eqGV').textContent = dbs(B.g)+' dB';
+    $('eqQ').value = qPos(B.q); $('eqQV').textContent = num(B.q, 2);
+    $('eqGW').style.display = eqHasGain(B.t) ? '' : 'none';
+    $('eqQW').style.display = B.t===2 ? '' : 'none';
+    $('eqOn').classList.toggle('on', B.on); $('eqT').value = B.t;
+    $('eqBands').querySelectorAll('button').forEach((x,i)=>{ x.classList.toggle('on', i===E.sel); x.classList.toggle('off', !E.bands[i].on); x.querySelector('span').textContent = E.bands[i].on ? hzTxt(E.bands[i].f) : 'kapalı'; });
+  };
+  const changed = ()=>{ E.pre = ''; const pc = $('pc_eq'); if(pc) pc.querySelectorAll('.chip').forEach(x=>x.classList.remove('on')); syncCtl(); eqDraw(); };
+  syncCtl(); requestAnimationFrame(eqDraw);
+  bindPresetChips('eq', ()=>({bands:eqWire(E.bands)}), (v, id)=>{ E.bands = eqFromPreset(v); E.pre = id; E.sel = 0; syncCtl(); eqDraw(); }, id=>{ if(id) E.pre = id; sheetEq(true); });
+  $('eqBands').onclick = e=>{ const x = e.target.closest('button'); if(!x) return; E.sel = +x.dataset.i; syncCtl(); eqDraw(); };
+  $('eqT').onchange = e=>{ const B = E.bands[E.sel]; B.t = +e.target.value; B.on = true; if(!eqHasGain(B.t)) B.g = 0; changed(); };
+  $('eqOn').onclick = ()=>{ const B = E.bands[E.sel]; B.on = !B.on; changed(); };
+  $('eqF').oninput = e=>{ const B = E.bands[E.sel]; B.f = Math.round(posF(+e.target.value)); B.on = true; changed(); };
+  $('eqG').oninput = e=>{ const B = E.bands[E.sel]; B.g = +e.target.value; B.on = true; changed(); };
+  $('eqQ').oninput = e=>{ const B = E.bands[E.sel]; B.q = Math.round(posQ(+e.target.value)*100)/100; B.on = true; changed(); };
+  // eğri üzerinde sürükleme
+  const cv = $('eqCv'); let drag = -1;
+  cv.addEventListener('pointerdown', e=>{
+    const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+    let best = -1, bd = 26;
+    E.bands.forEach((b,i)=>{ const d = Math.hypot(eqX(b.f, r.width) - x, eqY(eqHasGain(b.t)?b.g:0, r.height) - y); if(d < bd){ bd = d; best = i; } });
+    if(best < 0) return;
+    drag = best; E.sel = best; cv.setPointerCapture(e.pointerId); syncCtl(); eqDraw();
+  });
+  cv.addEventListener('pointermove', e=>{
+    if(drag < 0) return;
+    const r = cv.getBoundingClientRect(), B = E.bands[drag];
+    B.f = Math.round(clamp(eqF(e.clientX - r.left, r.width), EQ_FMIN, EQ_FMAX)); B.on = true;
+    if(eqHasGain(B.t)) B.g = Math.round(clamp(eqG(e.clientY - r.top, r.height), -EQ_DB, EQ_DB)*2)/2;
+    changed();
+  });
+  const up = ()=>{ drag = -1; }; cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  const save = ()=>{ const w = eqWire(E.bands); if(!w.length){ toast('En az bir bandı açın'); return null; } fxSave({fxEq:{bands:E.bands, pre:E.pre}}); return w; };
+  $('eqPrev').onclick = ()=>{ const w = save(); if(w) fxPreview('eq', {bands:w}); };
+  $('eqApply').onclick = ()=>{ const w = save(); if(w){ const [a,b] = targetRange(); fxApply(AX.eq(a, b, JSON.stringify({bands:w}))); } };
+}
+
+// ---------------- Dinamik ----------------
+function compCurveOut(v, L){   // statik eğri: giriş dB -> çıkış dB (gösterim)
+  let o = L;
+  const T = v.thr, R = Math.max(1, v.ratio), K = Math.max(0, v.knee);
+  if(R > 1){
+    if(2*(L-T) > K) o = T + (L-T)/R;
+    else if(K > 0 && 2*Math.abs(L-T) <= K) o = L + (1/R - 1)*Math.pow(L - T + K/2, 2)/(2*K);
+  }
+  if(v.expRatio > 1 && L < v.expThr) o = Math.min(o, v.expThr + (L - v.expThr)*v.expRatio);
+  return o + (v.makeup||0);
+}
+function compDraw(v){
+  const k = fxCanvas('dyCv'); if(!k) return;
+  const {c, w, h} = k, LO = -80, X = d=>(d-LO)/(-LO)*w, Y = d=>h - (d-LO)/(-LO)*h;
+  c.font = '10px system-ui,sans-serif'; c.fillStyle = '#5d6473'; c.textBaseline = 'top';
+  for(const d of [-60,-40,-20]){ c.strokeStyle = '#1f232c'; c.beginPath(); c.moveTo(Math.round(X(d))+.5,0); c.lineTo(Math.round(X(d))+.5,h); c.moveTo(0,Math.round(Y(d))+.5); c.lineTo(w,Math.round(Y(d))+.5); c.stroke(); c.fillText('−'+(-d), X(d)+3, h-13); }
+  c.strokeStyle = '#353b48'; c.setLineDash([4,4]); c.beginPath(); c.moveTo(X(LO),Y(LO)); c.lineTo(X(0),Y(0)); c.stroke(); c.setLineDash([]);
+  if(v.ratio > 1){ c.strokeStyle = 'rgba(255,196,77,.5)'; c.beginPath(); c.moveTo(Math.round(X(v.thr))+.5, 0); c.lineTo(Math.round(X(v.thr))+.5, h); c.stroke(); }
+  if(v.expRatio > 1){ c.strokeStyle = 'rgba(139,124,255,.6)'; c.beginPath(); c.moveTo(Math.round(X(v.expThr))+.5, 0); c.lineTo(Math.round(X(v.expThr))+.5, h); c.stroke(); }
+  c.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--wave').trim() || '#2fe0c0'; c.lineWidth = 2; c.beginPath();
+  for(let i=0;i<=160;i++){ const L = LO + i/160*(-LO), y = clamp(Y(compCurveOut(v, L)), -2, h+2); i ? c.lineTo(X(L), y) : c.moveTo(X(L), y); }
+  c.stroke(); c.lineWidth = 1;
+  c.fillStyle = '#7a8191'; c.textAlign = 'right'; c.fillText('giriş →', w-4, h-13); c.textAlign = 'left'; c.fillText('↑ çıkış', 4, 3);
+}
+function sheetDyn(){
+  const v = Object.assign(COMP_DEFAULT(), S.settings.fxComp||{});
+  let pre = S.settings.fxCompPre || '';
+  const rows = [  // [id, ad, min, max, step, biçim]
+    ['thr', 'Eşik', -60, 0, 0.5, x=>num(x)+' dB'],
+    ['ratio', 'Oran', 1, 20, 0.1, x=>x<=1.001 ? 'kapalı (1:1)' : num(x)+':1'],
+    ['knee', 'Diz (yumuşak geçiş)', 0, 12, 0.5, x=>num(x)+' dB'],
+    ['atk', 'Atak (zaman sabiti)', 0.5, 100, 0.5, x=>num(x)+' ms'],
+    ['rel', 'Bırakma (zaman sabiti)', 10, 1000, 5, x=>Math.round(x)+' ms'],
+    ['makeup', 'Telafi kazancı', 0, 24, 0.5, x=>dbs(x)+' dB'],
+    ['expThr', 'Expander eşiği', -90, -20, 1, x=>num(x)+' dB'],
+    ['expRatio', 'Expander oranı', 1, 6, 0.1, x=>x<=1.001 ? 'kapalı' : '1:'+num(x)]
+  ];
+  const sl = r=>`<div class="row"><label>${r[1]}</label><span class="v num" id="dy_${r[0]}V"></span></div><input type="range" id="dy_${r[0]}" min="${r[2]}" max="${r[3]}" step="${r[4]}" value="${v[r[0]]}">`;
+  openSheet('Dinamik', `${targetLabel()}
+    ${presetChips('comp', pre)}
+    <canvas class="fxcv sq" id="dyCv" aria-label="Giriş-çıkış eğrisi"></canvas>
+    ${grMeterHtml()}
+    <div class="hint" style="margin-top:6px">Kompresör eşiğin üstündeki sesi orana göre kısar; expander eşiğin altındaki oda sesini daha da indirir.</div>
+    ${rows.slice(0,6).map(sl).join('')}
+    <div class="row"><label>Algılama</label></div>
+    <div class="seg" id="dyDet"><button data-v="rms" class="${v.rms?'on':''}">RMS (doğal)</button><button data-v="pk" class="${v.rms?'':'on'}">Tepe (hızlı)</button></div>
+    <div class="set-sec" style="margin-top:6px">Expander (gürültü kapısı yerine)</div>
+    ${rows.slice(6).map(sl).join('')}
+    <div class="btns"><button class="btn" id="dyPrev">${ic('headset')}Dinle</button><button class="btn pri" id="dyApply">Uygula</button></div>`);
+  const sync = ()=>{ rows.forEach(r=>{ $('dy_'+r[0]).value = v[r[0]]; $('dy_'+r[0]+'V').textContent = r[5](v[r[0]]); }); $('dyDet').querySelectorAll('button').forEach(b=>b.classList.toggle('on', (b.dataset.v==='rms')===!!v.rms)); compDraw(v); };
+  const dirty = ()=>{ pre = ''; const pc = $('pc_comp'); if(pc) pc.querySelectorAll('.chip').forEach(x=>x.classList.remove('on')); };
+  rows.forEach(r=>{ $('dy_'+r[0]).oninput = e=>{ v[r[0]] = +e.target.value; $('dy_'+r[0]+'V').textContent = r[5](v[r[0]]); dirty(); compDraw(v); }; });
+  segBind('dyDet', x=>{ v.rms = x==='rms'; dirty(); });
+  requestAnimationFrame(sync);
+  bindPresetChips('comp', ()=>fxCopy(v), (p, id)=>{ Object.assign(v, p); pre = id; sync(); }, id=>{ fxSave({fxComp:v, fxCompPre:id||pre}); sheetDyn(); });
+  const save = ()=>{ fxSave({fxComp:fxCopy(v), fxCompPre:pre}); return fxCopy(v); };
+  $('dyPrev').onclick = ()=>fxPreview('comp', save(), 'comp');
+  $('dyApply').onclick = ()=>{ const p = save(); const [a,b] = targetRange(); fxApply(AX.comp(a, b, JSON.stringify(p))); };
+  if(S.gr && S.playing) grLoop();
+}
+
+// ---------------- Sert S (DeEsser) ----------------
+function sheetDeess(){
+  const v = Object.assign(DEESS_DEFAULT(), S.settings.fxDeess||{});
+  let pre = S.settings.fxDeessPre || '';
+  const rows = [
+    ['thr', 'Eşik', -50, 0, 0.5, x=>num(x)+' dB'],
+    ['center', 'Merkez frekans', 2000, 12000, 100, x=>hzTxt(x)],
+    ['bw', 'Bant genişliği', 1000, 8000, 100, x=>hzTxt(x)],
+    ['maxRed', 'En fazla azaltma', 1, 20, 0.5, x=>num(x)+' dB']
+  ];
+  openSheet('Sert S azaltma', `${targetLabel()}
+    ${presetChips('deess', pre)}
+    ${grMeterHtml('S azaltma')}
+    <div class="hint" style="margin-top:6px">Keskin “s, ş, ç, z” seslerini yalnızca belirdikleri anda kısar. Önce hazır ayarla dinleyin; S'ler peltekleşirse eşiği yükseltin.</div>
+    ${rows.map(r=>`<div class="row"><label>${r[1]}</label><span class="v num" id="de_${r[0]}V"></span></div><input type="range" id="de_${r[0]}" min="${r[2]}" max="${r[3]}" step="${r[4]}" value="${v[r[0]]}">`).join('')}
+    <div class="row"><label>Kısma biçimi</label></div>
+    <div class="seg" id="deMode"><button data-v="multi" class="${v.multi?'on':''}">Yalnız tiz bant</button><button data-v="wide" class="${v.multi?'':'on'}">Tüm ses</button></div>
+    <div class="btns"><button class="btn" id="dePrev">${ic('headset')}Dinle</button><button class="btn pri" id="deApply">Uygula</button></div>`);
+  const sync = ()=>{ rows.forEach(r=>{ $('de_'+r[0]).value = v[r[0]]; $('de_'+r[0]+'V').textContent = r[5](v[r[0]]); }); $('deMode').querySelectorAll('button').forEach(b=>b.classList.toggle('on', (b.dataset.v==='multi')===!!v.multi)); };
+  const dirty = ()=>{ pre = ''; const pc = $('pc_deess'); if(pc) pc.querySelectorAll('.chip').forEach(x=>x.classList.remove('on')); };
+  rows.forEach(r=>{ $('de_'+r[0]).oninput = e=>{ v[r[0]] = +e.target.value; $('de_'+r[0]+'V').textContent = r[5](v[r[0]]); dirty(); }; });
+  segBind('deMode', x=>{ v.multi = x==='multi'; dirty(); });
+  sync();
+  bindPresetChips('deess', ()=>fxCopy(v), (p, id)=>{ Object.assign(v, p); pre = id; sync(); }, id=>{ fxSave({fxDeess:v, fxDeessPre:id||pre}); sheetDeess(); });
+  const save = ()=>{ fxSave({fxDeess:fxCopy(v), fxDeessPre:pre}); return fxCopy(v); };
+  $('dePrev').onclick = ()=>fxPreview('deess', save(), 'deess');
+  $('deApply').onclick = ()=>{ const p = save(); const [a,b] = targetRange(); fxApply(AX.deess(a, b, JSON.stringify(p))); };
+}
+
+// ---------------- Kırpılma onar ----------------
+function sheetDeclip(){
+  const [a,b] = targetRange(), key = a+':'+b+':'+(S.st&&S.st.canUndo)+':'+S.len;
+  const sc = S.dclScan && S.dclScan.key===key ? S.dclScan.r : null;
+  let res = '';
+  if(sc){
+    if(!sc.runs) res = `<div class="res">Kırpılma bulunamadı. Tepe ${dbs(sc.peakDb)} dBFS.</div>`;
+    else res = `<div class="res"><b class="num">${sc.runs}</b> kırpılmış bölüm bulundu (kırpılma seviyesi <span class="num">${dbs(sc.levelDb)}</span> dBFS).<br>`
+      + (sc.gainDb < -0.01 ? `Onarılan tepeler <span class="num">${dbs(sc.peakDb)}</span> dBFS'ye çıkıyor; sığması için hedefin kazancı otomatik olarak <b class="num">${dbs(sc.gainDb)} dB</b> düşürülecek.` : `Onarım sonrası tepe <span class="num">${dbs(sc.peakDb)}</span> dBFS; kazanç değişmeyecek.`) + `</div>`;
+  }
+  const avail = !AX.hasDeclip || AX.hasDeclip();   // web: the core may not have the declipper yet
+  if(!avail){
+    openSheet('Kırpılma onar', `<div class="hint">Mikrofon ya da ses kartı aşırı yüklendiğinde dalganın tepeleri düz kesilir ve cızırtı duyulur. Bu araç kesilen tepeleri çevresindeki dalgaya bakarak yeniden çizer.</div>
+      <div class="res">Bu araç web sürümüne henüz gelmedi. Bir sonraki güncellemeyle eklenecek; o zamana kadar Android uygulamasını kullanabilirsiniz.</div>`, null, true);
+    return;
+  }
+  openSheet('Kırpılma onar', `${targetLabel()}
+    <div class="hint">Mikrofon ya da ses kartı aşırı yüklendiğinde dalganın tepeleri düz kesilir ve cızırtı duyulur. Bu araç kesilen tepeleri çevresindeki dalgaya bakarak yeniden çizer. Önce tarayın.</div>
+    ${res}
+    <div class="btns">${sc && sc.runs ? `<button class="btn" id="dcScan">Yeniden tara</button><button class="btn" id="dcPrev">${ic('headset')}Dinle</button><button class="btn pri" id="dcApply">Onar</button>` : `<button class="btn pri" id="dcScan">Tara</button>`}</div>`);
+  $('dcScan').onclick = ()=>runJob(AX.declipScan(a, b), ev=>{ if(ev.ok){ S.dclScan = {key, r:ev.result||{}}; if($('sheet').classList.contains('on')) sheetDeclip(); } });
+  if($('dcPrev')) $('dcPrev').onclick = ()=>fxPreview('declip', {level:sc.level});
+  if($('dcApply')) $('dcApply').onclick = ()=>{ S.dclScan = null; fxApply(AX.declip(a, b, sc.level)); };
+}
+
+// ---------------- DC ofset ----------------
+function sheetDc(){
+  openSheet('DC ofset', `${targetLabel()}
+    <div class="hint">Bazı ses kartları ve telefon mikrofonları dalgayı sıfır çizgisinden biraz yukarı ya da aşağı kaydırır (DC ofset). Duyulmaz ama kesme noktalarında tık, normalleştirmede kayıp yaratır. Hedefin ortalaması ölçülür ve çıkarılır; sesin geri kalanına dokunulmaz.</div>
+    <div class="btns"><button class="btn" id="dcoPrev">${ic('headset')}Dinle</button><button class="btn pri" id="dcoApply">Uygula</button></div>`, null, true);
+  $('dcoPrev').onclick = ()=>fxPreview('dc', {});
+  $('dcoApply').onclick = ()=>{ const [a,b] = targetRange(); fxApply(AX.dcOffset(a, b)); };
+}
+
+// ---------------- Zincir ----------------
+function userChains(){ return Array.isArray(S.settings.fxChains) ? S.settings.fxChains : []; }
+function allChains(){ return CHAIN_BUILTIN.concat(userChains()); }
+function chainCur(){
+  if(!S.chain){ const id = S.settings.fxChainCur || 'temel'; const c = allChains().find(x=>x.id===id) || CHAIN_BUILTIN[0]; S.chain = {id:c.id, n:c.n, builtin:!!c.builtin, steps:fxCopy(c.steps), dirty:false}; }
+  return S.chain;
+}
+/** Adımı köprüye gidecek biçime çevirir (hazır ayar adları değerlere çözülür). */
+function chainWire(st){
+  const o = {t:st.t, on:st.on!==false};
+  if(st.t==='eq' || st.t==='comp' || st.t==='deess'){
+    const p = findPreset(st.t, st.pre) || (st.v ? {v:st.v} : FX_PRESETS[st.t][0]);
+    Object.assign(o, fxCopy(p.v));
+  } else Object.assign(o, CHAIN_STEPS[st.t].d(), st, {t:st.t, on:st.on!==false});
+  delete o.pre; delete o.v;
+  return o;
+}
+function stepSummary(st){
+  if(st.t==='eq'||st.t==='comp'||st.t==='deess') return '';
+  if(st.t==='lufs') return num(st.target!=null?st.target:-16)+' LUFS · '+num(st.ceil!=null?st.ceil:-1)+' dBTP';
+  if(st.t==='norm') return 'tepe '+num(st.db!=null?st.db:-3)+' dB';
+  if(st.t==='dehum') return (st.f0||50)+' Hz'+(st.lowCut!==false?' · 80 Hz altı':'');
+  if(st.t==='declick') return 'hassasiyet %'+Math.round((st.sens!=null?st.sens:0.5)*100);
+  if(st.t==='dc') return 'ortalama çıkarılır';
+  return '';
+}
+function stepOptions(st, i){
+  const opt = (v,l,cur)=>`<option value="${esc(v)}" ${String(cur)===String(v)?'selected':''}>${esc(l)}</option>`;
+  if(st.t==='eq'||st.t==='comp'||st.t==='deess') return `<select class="field sopt" data-i="${i}" data-k="pre">${allPresets(st.t).map(p=>opt(p.id, p.n, st.pre)).join('')}</select>`;
+  if(st.t==='lufs') return `<select class="field sopt" data-i="${i}" data-k="target">${[-14,-16,-18,-19,-20,-23].map(v=>opt(v, num(v)+' LUFS', st.target!=null?st.target:-16)).join('')}</select> <select class="field sopt" data-i="${i}" data-k="ceil">${[-1,-2,-3].map(v=>opt(v, num(v)+' dBTP', st.ceil!=null?st.ceil:-1)).join('')}</select>`;
+  if(st.t==='norm') return `<select class="field sopt" data-i="${i}" data-k="db">${[-1,-2,-3,-6].map(v=>opt(v, num(v)+' dB', st.db!=null?st.db:-3)).join('')}</select>`;
+  if(st.t==='dehum') return `<select class="field sopt" data-i="${i}" data-k="f0">${opt(50,'50 Hz',st.f0||50)}${opt(60,'60 Hz',st.f0||50)}</select>`;
+  if(st.t==='declick') return `<select class="field sopt" data-i="${i}" data-k="sens">${[0.25,0.5,0.75].map(v=>opt(v, '%'+v*100, st.sens!=null?st.sens:0.5)).join('')}</select>`;
+  return '';
+}
+function sheetChain(){
+  const C = chainCur();
+  const chains = allChains();
+  openSheet('Zincir', `${targetLabel()}
+    <div class="chips" id="chList">${chains.map(c=>`<button class="chip ${c.id===C.id?'on':''}" data-id="${esc(c.id)}">${esc(c.n)}</button>`).join('')}</div>
+    <div class="hint" style="margin-top:2px">Adımlar yukarıdan aşağıya sırayla uygulanır; hepsi tek geçmiş adımı olur (Geri al ile tek seferde döner). ${C.dirty?'<b style="color:var(--amber)">Değiştirildi, kaydedilmedi.</b>':''}</div>
+    <div class="steps" id="chSteps">${C.steps.map((st,i)=>`<div class="srow ${st.on===false?'off':''}">
+      <button class="switch ${st.on===false?'':'on'}" data-tog="${i}" aria-label="Adım açık"></button>
+      <div class="sn"><b>${i+1}. ${esc(CHAIN_STEPS[st.t].n)}</b><small>${esc(stepSummary(st))}</small><div class="sopts">${stepOptions(st, i)}</div></div>
+      <button class="mv" data-up="${i}" ${i===0?'disabled':''} aria-label="Yukarı">${ic('up')}</button><button class="mv" data-dn="${i}" ${i===C.steps.length-1?'disabled':''} aria-label="Aşağı">${ic('down')}</button><button class="mv" data-rm="${i}" aria-label="Kaldır">${ic('x')}</button>
+    </div>`).join('')}</div>
+    <div class="btns" style="margin-top:8px"><button class="btn" id="chAdd">${ic('plus')}Adım ekle</button><button class="btn" id="chSave">${ic('save')}${C.builtin||C.dirty?'Farklı kaydet':'Kaydet'}</button>${C.builtin?'':`<button class="btn dan" id="chDel" aria-label="Zinciri sil">${ic('trash')}</button>`}</div>
+    <div class="btns"><button class="btn" id="chPrev">${ic('headset')}Dinle</button><button class="btn pri" id="chApply">Zinciri uygula</button></div>
+    <div class="hint">Dinle, seçimin (yoksa kaydın) ilk 8 saniyesini işler; seviye adımları o 8 saniyeye göre hesaplanır, uygulamada ise tüm hedefe göre.</div>`);
+  const edited = ()=>{ C.dirty = true; sheetChain(); };
+  $('chList').onclick = e=>{ const b = e.target.closest('.chip'); if(!b) return;
+    const go = ()=>{ S.chain = null; fxSave({fxChainCur:b.dataset.id}); sheetChain(); };
+    if(C.dirty && b.dataset.id!==C.id) confirmDialog('Değişiklikler bırakılsın mı?', '“'+C.n+'” zincirindeki kaydedilmemiş değişiklikler kaybolacak.', 'Bırak', go); else go(); };
+  const box = $('chSteps');
+  box.onclick = e=>{
+    const b = e.target.closest('button'); if(!b) return;
+    if(b.dataset.tog!=null){ const st = C.steps[+b.dataset.tog]; st.on = st.on===false; edited(); }
+    else if(b.dataset.up!=null){ const i = +b.dataset.up; [C.steps[i-1], C.steps[i]] = [C.steps[i], C.steps[i-1]]; edited(); }
+    else if(b.dataset.dn!=null){ const i = +b.dataset.dn; [C.steps[i+1], C.steps[i]] = [C.steps[i], C.steps[i+1]]; edited(); }
+    else if(b.dataset.rm!=null){ C.steps.splice(+b.dataset.rm, 1); edited(); }
+  };
+  box.querySelectorAll('.sopt').forEach(s=>s.onchange = ()=>{ const st = C.steps[+s.dataset.i], k = s.dataset.k; st[k] = k==='pre' ? s.value : +s.value; edited(); });
+  $('chAdd').onclick = ()=>popMenu($('chAdd'), Object.keys(CHAIN_STEPS).map(t=>({label:CHAIN_STEPS[t].n, icon:'plus', fn:()=>{ C.steps.push(Object.assign({t, on:true}, CHAIN_STEPS[t].d())); edited(); }})));
+  $('chSave').onclick = ()=>{
+    const store = n=>{ const list = fxCopy(userChains()); const ex = list.find(c=>c.n===n);
+      const id = ex ? ex.id : 'c'+Date.now().toString(36);
+      const item = {id, n, steps:fxCopy(C.steps)}; if(ex) Object.assign(ex, item); else list.push(item);
+      fxSave({fxChains:list, fxChainCur:id}); S.chain = null; sheetChain(); toast('“'+n+'” kaydedildi'); };
+    if(!C.builtin && !C.dirty){ toast('Kaydedildi'); return; }
+    nameDialog('Zinciri kaydet', C.builtin ? '' : C.n, store);
+  };
+  if($('chDel')) $('chDel').onclick = ()=>confirmDialog('Zincir silinsin mi?', '“'+C.n+'” silinecek.', 'Sil', ()=>{ fxSave({fxChains:userChains().filter(c=>c.id!==C.id), fxChainCur:'temel'}); S.chain = null; sheetChain(); });
+  const wire = ()=>{ const steps = C.steps.map(chainWire).filter(s=>s.on); if(!steps.length){ toast('Zincirde açık adım yok'); return null; } return {name:C.n, steps}; };
+  $('chPrev').onclick = ()=>{ const w = wire(); if(w) fxPreview('chain', w, C.steps.some(s=>s.t==='comp'&&s.on!==false) ? 'comp' : 'deess'); };
+  $('chApply').onclick = ()=>{ const w = wire(); if(!w) return; const [a,b] = targetRange(); fxApply(AX.chain(a, b, JSON.stringify(w))); };
+}
+
+// ---------------- klavye kısayolları (masaüstü/web; Android'de zararsız) ----------------
+const KEYS_HELP = [
+  ['Boşluk', 'Çal / durdur'], ['R', 'Kayıt (kayıtta: durdur)'], ['P', 'Düzeltme kaydı (punch-in)'], ['M', 'İmlece işaret koy'],
+  ['Ctrl+Z', 'Geri al'], ['Ctrl+Shift+Z / Ctrl+Y', 'Yinele'], ['Delete', 'Seçimi sil'], ['Ctrl+X / C / V', 'Kes / kopyala / yapıştır'],
+  ['Ctrl+A', 'Tümünü seç'], ['Esc', 'Paneli kapat, çalmayı durdur, seçimi kaldır'], ['+ / −', 'Yakınlaştır / uzaklaştır'], ['0', 'Tümünü göster'],
+  ['Home / End', 'Başa / sona'], ['← / →', 'İmleci kaydır (Shift: seçimi genişlet, Alt: ince)'], ['Tekerlek', 'Yatay kaydır'],
+  ['Ctrl + tekerlek', 'Fare konumunda yakınlaştır'], ['Shift + tekerlek', 'Dikey ölçek'], ['?', 'Bu liste']
+];
+function showKeys(){
+  openSheet('Klavye kısayolları', `<div class="keys">${KEYS_HELP.map(k=>`<kbd>${esc(k[0])}</kbd><span>${esc(k[1])}</span>`).join('')}</div>
+    <div class="hint" style="margin-top:12px">Yazı alanındayken kısayollar çalışmaz. Ses dosyasını pencereye sürükleyip bırakarak da açabilirsiniz${AX.importDrop?'':' (web sürümünde)'}.</div>`);
+}
+function isTyping(e){ const t = e.target; return !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)); }
+function moveCursor(dir, ext, fine){
+  if(S.len<=0) return;
+  const step = Math.max(1, Math.round(W*S.spp/(fine ? 200 : 40)));
+  const s = selOrNull();
+  if(ext){
+    if(!s || S.kAnchor==null || (S.kAnchor!==s.a && S.kAnchor!==s.b)) S.kAnchor = s ? (dir<0 ? s.b : s.a) : S.cursor;
+    const head = s ? (S.kAnchor===s.a ? s.b : s.a) : S.cursor;
+    const t = clamp(head + dir*step, 0, S.len);
+    S.sel = t===S.kAnchor ? null : {a:Math.min(S.kAnchor, t), b:Math.max(S.kAnchor, t)};
+    S.cursor = t;
+  } else {
+    S.cursor = clamp((s ? (dir<0 ? s.a : s.b) : S.cursor) + (s ? 0 : dir*step), 0, S.len); S.sel = null; S.kAnchor = null;
+    if(S.playing) startPlay(S.cursor, 0);
+  }
+  const x = xOf(S.cursor); if(x < W*0.05 || x > W*0.95){ S.start = S.cursor - W*S.spp*(dir>0 ? 0.8 : 0.2); clampView(); }
+  updateButtons(); draw();
+}
+document.addEventListener('keydown', e=>{
+  if(e.defaultPrevented || isTyping(e) || e.isComposing) return;
+  const k = e.key, mod = e.ctrlKey || e.metaKey, lk = k.length===1 ? k.toLocaleLowerCase('en') : k;
+  const recOn = !$('recov').classList.contains('hide');
+  const hit = fn=>{ e.preventDefault(); fn(); };
+  if(recOn){   // kayıt ekranı: Boşluk/R/Esc durdurur, M işaret
+    if(k===' ' || (lk==='r' && !mod) || k==='Escape') hit(()=>$('rvStop').click());
+    else if(lk==='m' && !mod) hit(()=>$('rvMark').click());
+    return;
+  }
+  if(k==='Escape'){ if(closeDialog() || closeMenu() || closeSheet()){ e.preventDefault(); return; } if(S.playing) return hit(stopPlay); if(S.sel) return hit(()=>{ S.sel = null; S.fsel = null; updateButtons(); draw(); }); return; }
+  if($('dlg') || $('menu')) return;
+  if(k==='?' ){ return hit(showKeys); }
+  if(S.screen!=='editor' || !S.st) return;
+  const s = selOrNull();
+  if(mod && !e.altKey){
+    if(lk==='z' && !e.shiftKey) return hit(()=>{ if(!$('eUndo').disabled) $('eUndo').click(); });
+    if((lk==='z' && e.shiftKey) || lk==='y') return hit(()=>{ if(!$('eRedo').disabled) $('eRedo').click(); });
+    if(lk==='a') return hit(()=>$('zAll').click());
+    if(lk==='x' && s) return hit(()=>edit('cut'));
+    if(lk==='c' && s) return hit(()=>edit('copy'));
+    if(lk==='v' && S.st.clip>0) return hit(()=>edit('paste'));
+    return;
+  }
+  if(S.busy && k!==' ') return;
+  if(k===' ') return hit(()=>$('tPlay').click());
+  if(e.altKey && k!=='ArrowLeft' && k!=='ArrowRight') return;
+  if(lk==='r') return hit(()=>startRecord('insert'));
+  if(lk==='p') return hit(()=>{ if(!$('tPunch').disabled) startRecord('punch'); });
+  if(lk==='m') return hit(()=>{ if(S.len<=0) return; S.marks = J(AX.addMark(S.cursor)) || []; S.mIdx = S.marks.indexOf(S.cursor); mstripUpd(); draw(); toast('İşaret eklendi'); });
+  if((k==='Delete' || k==='Backspace') && s) return hit(()=>edit('del'));
+  if(k==='+' || k==='=') return hit(()=>zoomAt(0.5));
+  if(k==='-' || k==='_') return hit(()=>zoomAt(2));
+  if(k==='0') return hit(fit);
+  if(k==='Home') return hit(()=>$('tStart').click());
+  if(k==='End') return hit(()=>$('tEnd').click());
+  if(k==='ArrowLeft' || k==='ArrowRight') return hit(()=>moveCursor(k==='ArrowLeft' ? -1 : 1, e.shiftKey, e.altKey));
+});
+// ---- sürükle-bırak ile dosya açma (web: AX.importDrop; Android'de yok sayılır) ----
+(function(){
+  const hasFiles = e=>{ const t = e.dataTransfer && e.dataTransfer.types; return !!t && Array.prototype.indexOf.call(t, 'Files') >= 0; };
+  let depth = 0;
+  const ov = ()=>{ let o = $('dropOv'); if(!o){ o = document.createElement('div'); o.id = 'dropOv'; o.className = 'dropov'; o.innerHTML = `<div>${ic('folder')}<b>Ses dosyasını bırakın</b><small>Yeni kayıt olarak açılır</small></div>`; document.body.appendChild(o); } return o; };
+  document.addEventListener('dragenter', e=>{ if(!AX.importDrop || !hasFiles(e)) return; e.preventDefault(); depth++; ov(); });
+  document.addEventListener('dragover', e=>{ if(!hasFiles(e)) return; e.preventDefault(); if(e.dataTransfer) e.dataTransfer.dropEffect = AX.importDrop ? 'copy' : 'none'; });
+  document.addEventListener('dragleave', e=>{ if(!AX.importDrop || !hasFiles(e)) return; if(--depth <= 0){ depth = 0; const o = $('dropOv'); if(o) o.remove(); } });
+  document.addEventListener('drop', e=>{
+    if(!hasFiles(e)) return; e.preventDefault(); depth = 0; const o = $('dropOv'); if(o) o.remove();
+    if(!AX.importDrop) return;
+    const f = e.dataTransfer.files && e.dataTransfer.files[0]; if(!f) return;
+    if(S.busy){ toast('Bir işlem sürüyor'); return; }
+    if(!/^audio\//.test(f.type) && !/\.(wav|mp3|m4a|aac|flac|ogg|opus|aiff?|caf|webm)$/i.test(f.name)){ toast('Bu bir ses dosyası değil'); return; }
+    stopPlay(); closeSheet(); AX.importDrop(f);
+  });
+})();
+// geniş (masaüstü) düzende yan panel üst çubukla çalma çubuğunun arasına oturur
+function wideVars(){ const r = document.documentElement.style, t = document.querySelector('#editor .top'), tr = document.querySelector('#editor .trans');
+  r.setProperty('--topH', (t && t.offsetHeight || 52)+'px'); r.setProperty('--transH', (tr && tr.offsetHeight || 80)+'px'); }
+addEventListener('resize', wideVars);
+
 // ---- storage ----
 function sheetStorage(){
   const s = J(AX.storage()) || {};
@@ -2563,16 +3194,20 @@ function openSettings(){
     <div class="set-row"><label>Düzeltme kaydında ön dinleme<small>Kayda girmeden önce çalınacak süre.</small></label><select class="field" id="sPre">${[1,2,3,4,5].map(v=>opt(v,v+' sn',st.preroll)).join('')}</select></div>
     ${st.aaAvail ? `<div class="set-row"><label>Ses motoru<small>AAudio: Android'in düşük gecikmeli yolu (kayıt ve çalma). Sorun yaşarsanız Klasik'e dönün. Her motorun gecikmesi ayrı ölçülür.</small></label><select class="field" id="sEng">${opt('aaudio','AAudio (düşük gecikme)',st.engine||'aaudio')}${opt('classic','Klasik',st.engine)}</select></div>
     <div class="set-row"><label>Özel (exclusive) mod<small>Ses donanımını yalnızca Auxera kullanır; gecikme en düşük olur. Kayıt/çalma sırasında diğer uygulamaların sesi duyulmayabilir.</small></label>${sw('sExc', st.exclusive!==false)}</div>` : ''}
-    <div class="set-row"><label>Kayıt öncesi hatırlatma<small>Ana ekranda her açılışta uçak modu / Rahatsız Etmeyin hatırlatması.</small></label>${sw('sTip', !st.tipHide)}</div>
+    ${DESKTOP ? '' : `<div class="set-row"><label>Kayıt öncesi hatırlatma<small>Ana ekranda her açılışta uçak modu / Rahatsız Etmeyin hatırlatması.</small></label>${sw('sTip', !st.tipHide)}</div>`}
     <div class="set-row"><label>Düzeltme kaydı hizalaması<small id="sLatInfo">${latInfo(st)}</small></label><button class="btn" id="sLat">Ölç</button></div>
     <div class="set-sec">Gürültü</div>
     <div class="set-row"><label>Kayıttan önce ortam sesi<small>Kayda basınca 3 sn sessiz durursunuz. Oda sesi ölçülür ve gürültü örneği olarak saklanır; kayda eklenmez.</small></label><select class="field" id="sRoom">${opt('off','Kapalı',st.room)}${opt('first','Projede ilk kayıtta',st.room)}${opt('each','Her kayıttan önce',st.room)}</select></div>
     <div class="set-row"><label>Kayıttan sonra otomatik temizle<small>Her yeni kayda gürültü azaltma uygulanır. Ham kayıt kaybolmaz: Geri al ile dönülür.</small></label>${sw('sAuto', !!st.autoNr)}</div>
     <div class="set-row"><label>Otomatik temizlik miktarı<small>Düşük değer sese daha az dokunur.</small></label><select class="field" id="sAutoDb">${[6,8,10,12,15].map(v=>opt(v,v+' dB',st.autoNrDb||10)).join('')}</select></div>
+    <div class="set-sec">Düzenleme</div>
+    <div class="set-row"><label>Sıfır geçişe yapış<small>Kes, sil, kırp, yapıştır ve sustur kenarları ±2 ms içindeki en yakın sıfır geçişe çekilir; birleşme yerlerinde tık oluşmaz.</small></label>${sw('sSnap', st.zeroSnap!==false)}</div>
     <div class="set-sec">Ekran</div>
     <div class="set-row"><label>Ekran yönü</label><select class="field" id="sOr">${opt('auto','Otomatik',st.orient)}${opt('portrait','Dikey',st.orient)}${opt('landscape','Yatay',st.orient)}</select></div>
     <div class="set-row"><label>Ekranı açık tut<small>Uygulama açıkken ekran kararmaz.</small></label>${sw('sKeep', st.keepScreen!==false)}</div>
     <div class="btns"><button class="btn" id="sReset">Ayarları varsayılana döndür</button></div>
+    ${(()=>{ const o = J(AX.storage()) || {}; if(!o.store) return '';
+      return `<div class="set-sec">Depolama</div><div class="hint" style="margin-top:6px">Kayıtlar bu tarayıcıda ${o.store==='opfs' ? 'özel dosya sisteminde (OPFS)' : 'IndexedDB veritabanında'} saklanıyor${o.persisted ? ' · kalıcı depolama izni verildi (tarayıcı yer açmak için silmez)' : ' · kalıcı depolama izni yok: tarayıcı yer darlığında silebilir; önemli kayıtları dışa aktarın'}.<br>Kullanılan ${fmtBytes(o.used||0)} · boş ${fmtBytes(o.free||0)}${o.project!=null ? ` · açık proje ${fmtBytes(o.project)} (bellekte ${fmtBytes(o.mem||0)})` : ''}.</div>`; })()}
     <div class="set-sec">Hakkında</div>
     <div class="hint" style="margin-top:6px">Auxera ${esc(AX.version())} · Tüm işlemler cihazda yapılır, ses dosyalarınız internete gönderilmez.<br>Ses kartı ipucu: kendinizi duymak için ses kartının “direct monitor” özelliğini kullanın; telefon üzerinden dinleme gecikmeli olur.<br>MP3 kodlayıcı: LAME tabanlı Java uygulaması (LGPL).</div>`);
   const save = o=>{ AX.setSettings(JSON.stringify(o)); Object.assign(S.settings, o); };
@@ -2591,7 +3226,7 @@ function openSettings(){
     });
   };
   if($('sEng')) $('sEng').onchange = e=>{ save({engine:e.target.value}); loadSettings(); $('sLatInfo').textContent = latInfo(S.settings); };
-  $('sTip').onclick = e=>{ const on = !e.currentTarget.classList.contains('on'); e.currentTarget.classList.toggle('on', on); save({tipHide:!on}); };
+  if($('sTip')) $('sTip').onclick = e=>{ const on = !e.currentTarget.classList.contains('on'); e.currentTarget.classList.toggle('on', on); save({tipHide:!on}); };
   if($('sExc')) $('sExc').onclick = e=>{ const on = !e.currentTarget.classList.contains('on'); e.currentTarget.classList.toggle('on', on); save({exclusive:on}); };
   $('sOr').onchange = e=>save({orient:e.target.value});
   $('sRoom').onchange = e=>save({room:e.target.value});
@@ -2599,8 +3234,9 @@ function openSettings(){
   $('sBand').onchange = e=>{ save({band:e.target.value}); if(S.screen==='editor') draw(); };
   $('sAutoDb').onchange = e=>save({autoNrDb:+e.target.value});
   $('sAuto').onclick = e=>{ const on = !e.currentTarget.classList.contains('on'); e.currentTarget.classList.toggle('on', on); save({autoNr:on}); if(on && (S.settings.room||'off')==='off' && !(S.st && S.st.noise)) toast('Otomatik temizlik için gürültü örneği gerekir. “Kayıttan önce ortam sesi”ni açın ya da Temizle › Gürültü ile örnek alın.', 4800); };
-  $('sReset').onclick = ()=>confirmDialog('Ayarlar sıfırlansın mı?', 'Kayıt, gürültü ve ekran ayarları ilk hâline döner. Kayıtlarınız etkilenmez.', 'Sıfırla', ()=>{ S.settings = J(AX.resetSettings()) || {}; closeSheet(); setTimeout(openSettings, 250); toast('Ayarlar varsayılana döndü'); });
+  $('sReset').onclick = ()=>confirmDialog('Ayarlar sıfırlansın mı?', 'Kayıt, gürültü ve ekran ayarları ilk hâline döner. Kayıtlarınız, kendi hazır ayarlarınız ve zincirleriniz etkilenmez.', 'Sıfırla', ()=>{ const keep = {}; ['fxUser','fxChains'].forEach(k=>{ if(S.settings[k]) keep[k] = S.settings[k]; }); S.settings = J(AX.resetSettings()) || {}; if(Object.keys(keep).length){ AX.setSettings(JSON.stringify(keep)); Object.assign(S.settings, keep); } closeSheet(); setTimeout(openSettings, 250); toast('Ayarlar varsayılana döndü'); });
   $('sLow').onclick = e=>{ const on = !e.currentTarget.classList.contains('on'); e.currentTarget.classList.toggle('on', on); save({lowCut:on}); };
+  $('sSnap').onclick = e=>{ const on = !e.currentTarget.classList.contains('on'); e.currentTarget.classList.toggle('on', on); save({zeroSnap:on}); };
   $('sKeep').onclick = e=>{ const on = !e.currentTarget.classList.contains('on'); e.currentTarget.classList.toggle('on', on); save({keepScreen:on}); };
 }
 
@@ -2653,7 +3289,13 @@ window.AXback = function(){
 
 // ---- first-run intro ----
 const PLANE_TIP = {t:'Kayıttan önce', i:'plane', b:'Telefon ya da tabletle kayıt alırken <b>uçak modunu</b> (ya da <b>Rahatsız Etmeyin</b>’i) açmanızı öneririz. Gelen arama, bildirim sesi ve titreşim kayda girer; uçak modu ayrıca şebekenin mikrofona karışan “bzzt” parazitini de keser. Bluetooth kulaklık kullanıyorsanız uçak modundayken Bluetooth’u yeniden açabilirsiniz.'};
-const INTRO = [
+// desktop (mouse + wide screen): no airplane-mode advice, mouse wording for editing
+const DESKTOP = matchMedia('(hover:hover) and (pointer:fine)').matches && !/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) && Math.min(screen.width, screen.height) >= 600;
+const INTRO = DESKTOP ? [
+  {t:'Kayıt', i:'mic', b:'Kayda basınca (ya da <b>R</b>) önce seviye ekranı açılır: tepeler sarı bandın içinde kalacak şekilde gain’i ayarlayıp kırmızı düğmeyle başlayın. Okurken hata yaparsanız <b>M</b> ya da kırmızı bayrakla işaret koyun. Kayıt, metni başka pencerede okurken de sürer.'},
+  {t:'Düzenleme', i:'cut', b:'Dalgada fareyle sürükleyerek seçin; tekerlek kaydırır, <b>Ctrl + tekerlek</b> yakınlaştırır. Kısayollar: boşluk çal/durdur, Ctrl+Z geri al, Delete sil. Tüm liste için <b>?</b> tuşu. Ses dosyasını pencereye sürükleyerek de açabilirsiniz.'},
+  {t:'Temizlik ve teslim', i:'noise', b:'Temizle sekmesi gürültü, nefes, ağız sesi ve uğultuyu; Seviye sekmesi EQ, Dinamik, Sert S ve zincirleri içerir. Her araçta önce <b>Dinle</b> ile orijinalle karşılaştırın. Dışa aktarmada sesli kitap, stüdyo ve paylaşım hazır ayarları var.'}
+] : [
   PLANE_TIP,
   {t:'Kayıt', i:'mic', b:'Kayda basınca önce seviye ekranı açılır: tepeler sarı bandın içinde kalacak şekilde gain’i ayarlayıp kırmızı düğmeyle başlayın. Okurken hata yaparsanız <b>kırmızı bayrağa</b> ya da kulaklık/pedal tuşuna basın.'},
   {t:'Düzenleme', i:'cut', b:'Dalgada tek parmakla sürükleyerek seçin, iki parmakla yakınlaştırın. Kaydırmak için zaman cetvelini sürükleyin ya da sağ üstteki <b>el</b> düğmesini açın. Seçim süresine dokunursanız milisaniye ayarı açılır; geri al düğmesine basılı tutunca geçmiş açılır.'},
@@ -2687,15 +3329,8 @@ function showIntro(force){
     closeSheet(); closeMenu(); closeDialog();
     runJob(AX.importBlob(f));
   };
-  // drag & drop anywhere on the window
-  const ov = document.createElement('div'); ov.className='dropov'; ov.innerHTML = `${ic('folder')}Bırakın: ses dosyası açılır`; document.body.appendChild(ov);
-  let depth = 0;
-  const hasFiles = e=>e.dataTransfer && [...(e.dataTransfer.types||[])].includes('Files');
-  addEventListener('dragenter', e=>{ if(!hasFiles(e)) return; e.preventDefault(); depth++; ov.classList.add('on'); });
-  addEventListener('dragover', e=>{ if(!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect='copy'; });
-  addEventListener('dragleave', e=>{ if(!hasFiles(e)) return; if(--depth <= 0){ depth=0; ov.classList.remove('on'); } });
-  addEventListener('drop', e=>{ if(!hasFiles(e)) return; e.preventDefault(); depth=0; ov.classList.remove('on'); openFile(e.dataTransfer.files[0]); });
   // installed app opened with a file (manifest file_handlers)
+  // (drag & drop: see the 0.6.0 handler that calls AX.importDrop)
   if('launchQueue' in window) window.launchQueue.setConsumer(async p=>{ if(p.files && p.files.length){ try{ openFile(await p.files[0].getFile()); }catch(e){} } });
   // install button (Chrome/Edge desktop)
   let deferred = null;
@@ -2737,7 +3372,7 @@ renderTools();
     if(rs && rs.on){ rec = {mode:'insert', a:0, pre:0, blocks:[], from:0, m:newMeter(), paused:!!rs.paused}; $('recov').classList.remove('hide'); sizeRecCanvas(); recPoll(); }
   } else { renderHome(); showScreen('home'); }
   // launch reminder: × hides it until the next launch, "Bir daha gösterme" for good (back via Ayarlar)
-  if(S.settings.tipHide) $('hTip').remove();
+  if(S.settings.tipHide || DESKTOP) $('hTip').remove();
   else {
     $('hTipX').onclick = ()=>$('hTip').remove();
     $('hTipNever').onclick = ()=>{ $('hTip').remove(); S.settings.tipHide = true; AX.setSettings(JSON.stringify({tipHide:true})); toast('Hatırlatma kapatıldı. Ayarlar’dan yeniden açabilirsiniz.'); };
