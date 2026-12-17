@@ -1065,6 +1065,8 @@ class Fx {
  *  ceiling by the excess + 0.05 dB (ceil.lin is read and updated). Returns the best true-peak-safe gain (dB). */
 async function solveLimitedGain(r, a, b, sr, target, ceilDb, g0, ceil, p){
   const maxIt = 8;
+  // Sınırlayıcının telafisi için ek kazanç en çok +12 dB (KARARLAR.md): daha fazlası malzemeyi ezer, sessizliği yükseltir.
+  const gMax = g0 + 12;
   let g = g0, best = g0, bestErr = Number.MAX_VALUE, prevG = NaN, prevL = NaN;
   for(let it = 0; it < maxIt; it++){
     const lm = new D.LoudMeter(sr);
@@ -1079,7 +1081,8 @@ async function solveLimitedGain(r, a, b, sr, target, ceilDb, g0, ceil, p){
     let slope = 1;
     if(!isNaN(prevG) && Math.abs(g - prevG) > 1e-6){ slope = (got.integrated - prevL) / (g - prevG); slope = Math.max(0.1, Math.min(1, slope)); }
     prevG = g; prevL = got.integrated;
-    if(tpOk || Math.abs(e) >= 0.1) g = g + Math.max(-12, Math.min(12, e / slope));
+    if(tpOk || Math.abs(e) >= 0.1) g = Math.min(gMax, g + Math.max(-12, Math.min(12, e / slope)));
+    if(g === prevG) break;   // tavana dayandı
   }
   return bestErr < Number.MAX_VALUE ? best : g;
 }
