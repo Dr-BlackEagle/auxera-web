@@ -775,6 +775,9 @@ async function finishRec(r){
   emit('rec', {done:true, a:r.testing ? 0 : r.insA, b:r.testing ? 0 : r.insA + n, error:r.error || '', punch:r.punch, left:!!r.left,
     room:roomNew, roomDb: roomNew ? r.roomDb : -999, auto, lowSpace:false});
 }
+/** both ends to zero crossings; if that would empty the range (both ends on the same crossing), keep the selection
+ *  unsnapped (Engine.snapRange: otherwise crop would delete everything, cut/delete/mute add an empty step) */
+function snapRange(p, r){ const a = snap(p, r[0]), b = snap(p, r[1]); return b > a ? [a, b] : r; }
 /** 0.6.0: nearest zero crossing within ±2 ms (setting zeroSnap, default on), same rule as Engine.snap */
 function snap(p, pos){
   const e = p.edl(); if(pos <= 0 || pos >= e.total) return Math.max(0, Math.min(e.total, pos));
@@ -1007,10 +1010,14 @@ class Fx {
     const res = await this.chunkPass(r, 2048, () => ({op:'declick', sens}), x => { cnt += x.k; }, p);
     this.info.clicks = cnt; return res;
   }
+  /** level (0 = auto): target scanned once; under 10 s one estimate of the whole target, otherwise the median of the
+   *  non-zero estimates of its 10 s chunks (Engine.Fx.declipLevel) */
   async declipLevel(r, p){
-    const buf = new Float32Array(this.sr * 10); let lv = 0;
-    for(let pos = this.r0; pos < this.r1;){ const m = Math.min(buf.length, this.r1 - pos); r.read(pos, buf, 0, m); lv = Math.max(lv, D.declipLevel(buf, m)); pos += m; await p((pos - this.r0) / Math.max(1, this.r1 - this.r0)); }
-    return lv;
+    const buf = new Float32Array(Math.min(this.sr * 10, Math.max(1, this.r1 - this.r0))), lv = [];
+    for(let pos = this.r0; pos < this.r1;){ const m = Math.min(buf.length, this.r1 - pos); r.read(pos, buf, 0, m); const v = D.declipLevel(buf, m); if(v > 0) lv.push(v); pos += m; await p((pos - this.r0) / Math.max(1, this.r1 - this.r0)); }
+    if(!lv.length) return 0;
+    lv.sort((x, y) => x - y); const k = lv.length;
+    return (k & 1) ? lv[k >> 1] : 0.5 * (lv[k / 2 - 1] + lv[k / 2]);
   }
   async declipPass(r, st, p){
     if(!D.hasDeclip()) throw new Error(DECLIP_MISSING);
@@ -1022,8 +1029,8 @@ class Fx {
       runs += x.k; for(let i = 0; i < n; i++){ const q = pos + i; if(q >= a && q < b){ const v = Math.abs(x.out[i]); if(v > peak) peak = v; } }
     }, lv0 > 0 ? p : subP(p, 0.3, 1));
     this.info.runs = runs; this.info.peakDb = fin(db(peak));
-    // repaired peaks above −0.3 dBFS: the whole target is lowered so the peak sits at −0.1 dBFS (UI tells the user)
-    const g = peak > undb(-0.3) ? undb(-0.1) / peak : 1;
+    // repaired peaks above −0.3 dBFS: the whole target is lowered so the peak sits at −1 dBFS (UI tells the user)
+    const g = db(peak) > -0.3 ? undb(-1) / peak : 1;
     this.info.gainDb = r2(db(g));
     return g < 1 ? gainReader(res, g) : res;
   }
@@ -1037,42 +1044,57 @@ class Fx {
     const sr = this.sr, target = st.target != null ? +st.target : -16, ceil = st.ceil != null ? +st.ceil : -1;
     const L = await D.loudness(r, this.r0, this.r1, sr, 1, subP(p, 0, 0.3));
     if(!isFinite(L.integrated)){ if(this.mem) return r; throw new Error('Ölçülecek kadar ses yok (en az 0,4 sn konuşma gerekli)'); }
-    let gain = target - L.integrated; const ceilLin = undb(ceil - 0.3), lim = L.truePeak + gain > ceil - 0.3;
+    let gain = target - L.integrated; const lim = L.truePeak + gain > ceil - 0.3;
+    let ceilLin = undb(ceil - 0.3);
     if(lim){
-      let g7 = gain;
-      for(let it = 0; it < 3; it++){
-        const lm = new D.LoudMeter(sr);
-        await D.gainLimit(r, this.r0, this.r1, sr, undb(g7), ceilLin, (f, o, n) => lm.push(f, o, n), subP(p, 0.3 + 0.1 * it, 0.4 + 0.1 * it));
-        const got = lm.result().integrated;
-        if(!isFinite(got) || Math.abs(target - got) < 0.15) break;
-        g7 = Math.min((target - got) + g7, 6 + g7);
-      }
-      gain = g7;
+      const c = {lin: ceilLin};
+      gain = await solveLimitedGain(r, this.r0, this.r1, sr, target, ceil, gain, c, subP(p, 0.3, 0.6));
+      ceilLin = c.lin;
     }
     this.info.lufsFrom = fin(L.integrated); this.info.lufsGainDb = r2(gain); this.info.limited = lim;
     if(!lim) return gainReader(r, undb(gain));
-    const res = await limitTp(r, this.s, this.e, this.r0, this.r1, sr, gain, ceil, () => new FxTmp(this.s), subP(p, 0.6, 1));
-    this.tmps.push(res.tmp);   // freed with the other intermediate buffers when the run ends
-    this.info.ceilDb = r2(res.ceilDb); this.info.tp = r2(res.tp);
-    return res.reader;
+    ceilLin = await tpSafeCeil(r, this.r0, this.r1, sr, undb(gain), ceil, ceilLin, subP(p, 0.6, 0.7));
+    const t = this.newTmp();
+    await D.gainLimit(r, this.s, this.e, sr, undb(gain), ceilLin, t.sink(), subP(p, 0.7, 1));
+    return t.reader();
   }
 }
-/** Limiter pass that really meets the true-peak target: after limiting, the true peak of [r0,r1) is measured; if it is
- *  above `ceil`, the limiter ceiling is lowered by the excess + 0.05 dB and the pass is redone (at most 3 rounds). */
-async function limitTp(r, s, e, r0, r1, sr, gainDb, ceil, newTmp, p){
-  let cdb = ceil - 0.3, t = null, tp = -240;
-  for(let round = 0; round < 4; round++){
-    if(t) t.dispose();   // the rejected attempt
-    t = newTmp();
-    await D.gainLimit(r, s, e, sr, undb(gainDb), undb(cdb), t.sink(), subP(p, round / 4, (round + 0.7) / 4));
-    const m = new D.LoudMeter(sr), rd = t.reader(), buf = new Float32Array(32768);
-    for(let pos = r0; pos < r1;){ const c = Math.min(buf.length, r1 - pos); rd.read(pos, buf, 0, c); m.push(buf, 0, c); pos += c; }
-    tp = m.result().truePeak;
-    await subP(p, round / 4, (round + 1) / 4)(1);
-    if(!(tp > ceil) || round === 3) break;
-    cdb -= (tp - ceil) + 0.05;
+/** Engine.solveLimitedGain: gain that reaches the target LUFS through the limiter (secant search, at most 8 passes,
+ *  ±0.1 LU and true peak ≤ ceiling). With a working limiter 1 dB of gain gives less than 1 LU, so the slope is
+ *  measured each pass (clamped to 0.1…1) and the step to ±12 dB. A true peak above the ceiling lowers the limiter
+ *  ceiling by the excess + 0.05 dB (ceil.lin is read and updated). Returns the best true-peak-safe gain (dB). */
+async function solveLimitedGain(r, a, b, sr, target, ceilDb, g0, ceil, p){
+  const maxIt = 8;
+  let g = g0, best = g0, bestErr = Number.MAX_VALUE, prevG = NaN, prevL = NaN;
+  for(let it = 0; it < maxIt; it++){
+    const lm = new D.LoudMeter(sr);
+    await D.gainLimit(r, a, b, sr, undb(g), ceil.lin, (f, o, n) => lm.push(f, o, n), subP(p, it / maxIt, (it + 1) / maxIt));
+    const got = lm.result();
+    if(!isFinite(got.integrated) || isNaN(got.integrated)) break;
+    const tpOk = !(got.truePeak > ceilDb);
+    if(!tpOk) ceil.lin *= undb((ceilDb - got.truePeak) - 0.05);
+    const e = target - got.integrated;
+    if(tpOk && Math.abs(e) < bestErr){ bestErr = Math.abs(e); best = g; }
+    if(Math.abs(e) < 0.1 && tpOk) return g;
+    let slope = 1;
+    if(!isNaN(prevG) && Math.abs(g - prevG) > 1e-6){ slope = (got.integrated - prevL) / (g - prevG); slope = Math.max(0.1, Math.min(1, slope)); }
+    prevG = g; prevL = got.integrated;
+    if(tpOk || Math.abs(e) >= 0.1) g = g + Math.max(-12, Math.min(12, e / slope));
   }
-  return {tmp: t, reader: t.reader(), ceilDb: cdb, tp};
+  return bestErr < Number.MAX_VALUE ? best : g;
+}
+/** Engine.tpSafeCeil: the limiter holds sample peaks; inter-sample (true) peaks can still exceed the ceiling. With the
+ *  final gain the limited result's true peak is measured; above ceilDb the ceiling drops by the excess + 0.05 dB (max 3). */
+async function tpSafeCeil(r, a, b, sr, gain, ceilDb, ceilLin, p){
+  let c = ceilLin;
+  for(let it = 0; it < 3; it++){
+    const lm = new D.LoudMeter(sr);
+    await D.gainLimit(r, a, b, sr, gain, c, (f, o, n) => lm.push(f, o, n), subP(p, it / 3, (it + 1) / 3));
+    const tp = lm.result().truePeak;
+    if(!(tp > ceilDb)) break;
+    c *= undb(ceilDb - tp - 0.05);
+  }
+  return c;
 }
 async function scanPeakR(r, a, b, p){ const buf = new Float32Array(32768); let pk = 0; for(let pos = a; pos < b;){ const c = Math.min(buf.length, b - pos); r.read(pos, buf, 0, c); for(let i = 0; i < c; i++){ const v = Math.abs(buf[i]); if(v > pk) pk = v; } pos += c; if(p) await p((pos - a) / Math.max(1, b - a)); } return pk; }
 function flatBands(a){
@@ -1461,18 +1483,18 @@ const AX = window.AX = {
     return b64i16(s.pk.slice(from * 2, nb * 2));
   },
   // ---- editing ----
-  copy: (a, b) => { const g = guard(); if(g) return err(g); let r = range(a, b); if(r[1] <= r[0]) return err('Seçim yok'); r = [snap(cur, r[0]), snap(cur, r[1])];
+  copy: (a, b) => { const g = guard(); if(g) return err(g); let r = range(a, b); if(r[1] <= r[0]) return err('Seçim yok'); r = snapRange(cur, r);
     clip = cur.slice(r[0], r[1]); clipLen = r[1] - r[0]; clipProject = cur.id; return done(); },
-  cut: (a, b) => { const g = guard(); if(g) return err(g); stopPlay(); let r = range(a, b); if(r[1] <= r[0]) return err('Seçim yok'); r = [snap(cur, r[0]), snap(cur, r[1])];
+  cut: (a, b) => { const g = guard(); if(g) return err(g); stopPlay(); let r = range(a, b); if(r[1] <= r[0]) return err('Seçim yok'); r = snapRange(cur, r);
     clip = cur.slice(r[0], r[1]); clipLen = r[1] - r[0]; clipProject = cur.id; cur.commit('Kes', cur.replaced(r[0], r[1], null)); return done({cursor:r[0]}); },
-  del: (a, b) => { const g = guard(); if(g) return err(g); stopPlay(); let r = range(a, b); if(r[1] <= r[0]) return err('Seçim yok'); r = [snap(cur, r[0]), snap(cur, r[1])];
+  del: (a, b) => { const g = guard(); if(g) return err(g); stopPlay(); let r = range(a, b); if(r[1] <= r[0]) return err('Seçim yok'); r = snapRange(cur, r);
     cur.commit('Sil', cur.replaced(r[0], r[1], null)); return done({cursor:r[0]}); },
-  crop: (a, b) => { const g = guard(); if(g) return err(g); stopPlay(); let r = range(a, b); if(r[1] <= r[0]) return err('Seçim yok'); r = [snap(cur, r[0]), snap(cur, r[1])];
+  crop: (a, b) => { const g = guard(); if(g) return err(g); stopPlay(); let r = range(a, b); if(r[1] <= r[0]) return err('Seçim yok'); r = snapRange(cur, r);
     cur.commit('Kırp', cur.slice(r[0], r[1])); return done({cursor:0}); },
   paste: (a, b) => { const g = guard(); if(g) return err(g); if(!clip || clipProject !== cur.id) return err('Pano boş'); stopPlay();
-    const r = range(a, b); r[0] = snap(cur, r[0]); r[1] = r[1] > r[0] ? snap(cur, r[1]) : r[0];
+    let r = range(a, b); if(r[1] > r[0]) r = snapRange(cur, r); else { r[0] = snap(cur, r[0]); r[1] = r[0]; }
     cur.commit('Yapıştır', cur.replaced(r[0], r[1], clip)); return done({selA:r[0], selB:r[0] + clipLen}); },
-  mute: (a, b) => { const g = guard(); if(g) return err(g); let r = range(a, b); if(r[1] <= r[0]) return err('Seçim yok'); r = [snap(cur, r[0]), snap(cur, r[1])];
+  mute: (a, b) => { const g = guard(); if(g) return err(g); let r = range(a, b); if(r[1] <= r[0]) return err('Seçim yok'); r = snapRange(cur, r);
     cur.commit('Sustur', cur.withRegions([r], 0)); return done(); },
   insertSilence: (pos, ms) => { const g = guard(); if(g) return err(g); const r = range(pos, pos), n = Math.max(1, Math.floor(ms / 1000 * cur.sr)), at = snap(cur, r[0]);
     cur.commit('Sessizlik ekle', cur.replaced(at, at, [seg(SIL, 0, n, 1)])); return done({selA:at, selB:at + n}); },
@@ -1805,24 +1827,18 @@ const AX = window.AX = {
     return startJob('loudness', 'Ses yüksekliği eşitleniyor', async () => {
       const U = await D.loudness(cur.edl(), r[0], r[1], sr, 1, f => prog(0.35 * f));
       if(!isFinite(U.integrated)) throw new Error('Ölçülecek kadar ses yok (en az 0,4 sn konuşma gerekli)');
-      let gd = target - U.integrated; const ceil = undb(ceilDb - 0.3), limit = U.truePeak + gd > ceilDb - 0.3;
-      if(limit) for(let it = 0; it < 3; it++){
-        // limiting lowers loudness: measure the limited result (nothing written) and correct the gain
-        const m = new D.LoudMeter(sr);
-        await D.gainLimit(cur.edl(), r[0], r[1], sr, undb(gd), ceil, (bb, o, n) => m.push(bb, o, n), f => prog(0.35 + 0.15 * (it + f)));
-        const got = m.result().integrated; if(!isFinite(got) || Math.abs(target - got) < 0.15) break;
-        gd = Math.min(gd + (target - got), gd + 6);
-      }
+      let gd = target - U.integrated, ceil = undb(ceilDb - 0.3); const limit = U.truePeak + gd > ceilDb - 0.3;
+      // limiting lowers loudness: the gain is searched through the limiter (Engine.solveLimitedGain, nothing written),
+      // a true peak above the target lowers the limiter ceiling; tpSafeCeil then verifies with the final gain
+      if(limit){ const c = {lin: ceil}; gd = await solveLimitedGain(cur.edl(), r[0], r[1], sr, target, ceilDb, gd, c, subP(prog, 0.35, 0.78)); ceil = c.lin; }
       const gainDb = gd, g = undb(gainDb);
       const label = ('Ses yüksekliği ' + target.toFixed(1) + ' LUFS').replace('.', ',');
       if(Math.abs(gainDb) < 0.05 && !limit) return {from:U.integrated, to:U.integrated, gainDb:0, limited:false, tp:U.truePeak, unchanged:true};
       if(!limit){ cur.commit(label, cur.withRegions([r], g)); cur.saveSoon(); }
-      else await replaceProcessed(label, r[0], r[1], 0, async (e, A, B, out) => {
-        // limiter with true-peak check (ceiling lowered and redone if the measured true peak is above the target)
-        const lr = await limitTp(e, A, B, A, B, sr, gainDb, ceilDb, () => new FxTmp(A), f => prog(0.8 + 0.15 * f));
-        const buf = new Float32Array(32768); for(let pos = A; pos < B;){ const c = Math.min(buf.length, B - pos); lr.reader.read(pos, buf, 0, c); out.append(buf, 0, c); pos += c; }
-        lr.tmp.dispose();
-      });
+      else {
+        const cUse = await tpSafeCeil(cur.edl(), r[0], r[1], sr, g, ceilDb, ceil, f => prog(0.78 + 0.02 * f));
+        await replaceProcessed(label, r[0], r[1], 0, async (e, A, B, out) => { await D.gainLimit(e, A, B, sr, g, cUse, (bb, o, n) => out.append(bb, o, n), f => prog(0.8 + 0.15 * f)); });
+      }
       const V = await D.loudness(cur.edl(), r[0], r[1], sr, 1, f => prog(0.9 + 0.1 * f));
       return {from:U.integrated, to: isFinite(V.integrated) ? V.integrated : -240, gainDb, limited:limit, tp:V.truePeak};
     }); },

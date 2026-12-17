@@ -2258,20 +2258,20 @@ function sheetNoise(){
     <div class="step" style="margin-top:14px"><i>2</i><div><b>Azalt</b>${tgtHtml}
       <div class="row"><label>Azaltma miktarı</label><span class="v num" id="nRedV"></span></div><input type="range" id="nRed" min="3" max="30" step="1" value="${S.settings.nrRed||12}">
       <div class="row"><label>Hassasiyet</label><span class="v num" id="nSensV"></span></div><input type="range" id="nSens" min="0" max="15" step="0.5" value="${S.settings.nrSens||6}">
-      <div class="set-row" style="padding:10px 0 2px"><label>Müzikal gürültüyü azalt<small>Temizlikten sonra kalan “cıvıltılı, sulu” artıkları azaltan daha yumuşak yöntem. Biraz daha yavaştır.</small></label><button class="switch ${S.settings.nrMmse===true?'on':''}" id="nMmse" aria-pressed="${S.settings.nrMmse===true}"></button></div>
+      <div class="set-row" style="padding:12px 0 2px"><label>Müzikal gürültüyü azalt<small>Temizlenen bölümlerdeki cıvıltılı “su sesi” kalıntısını azaltan yöntem (MMSE). Otomatik temizlik de bunu kullanır.</small></label><button class="switch ${S.settings.nrMmse?'on':''}" id="nMmse" aria-pressed="${!!S.settings.nrMmse}"></button></div>
       <div class="hint">Önce düşük değerle deneyin. Fazla azaltma sesi “metalik” yapar. Hassasiyet arttıkça daha çok şey gürültü sayılır.<br>İsterseniz kayıttan önce oda sesini otomatik alıp temizliği kayıttan sonra kendiliğinden uygulatabilirsiniz: Ayarlar › Gürültü.</div>
       <div class="btns"><button class="btn" id="nPrev" ${have?'':'disabled'}>${ic('headset')}Dinle</button><button class="btn pri" id="nApply" ${have?'':'disabled'}>Uygula</button></div>
     </div></div>`);
   bindRange('nRed', v=>v+' dB'); bindRange('nSens', v=>v.toFixed(1).replace('.',',')+' dB');
-  const prm = ()=>{ const red=+$('nRed').value, sens=+$('nSens').value; S.settings.nrRed=red; S.settings.nrSens=sens; AX.setSettings(JSON.stringify({nrRed:red,nrSens:sens})); return {red,sens,mmse:S.settings.nrMmse===true}; };
-  $('nMmse').onclick = e=>{ const on = !e.currentTarget.classList.contains('on'); e.currentTarget.classList.toggle('on', on); e.currentTarget.setAttribute('aria-pressed', on); S.settings.nrMmse = on; AX.setSettings(JSON.stringify({nrMmse:on})); };
+  const prm = ()=>{ const red=+$('nRed').value, sens=+$('nSens').value, mmse=$('nMmse').classList.contains('on'); S.settings.nrRed=red; S.settings.nrSens=sens; S.settings.nrMmse=mmse; AX.setSettings(JSON.stringify({nrRed:red,nrSens:sens,nrMmse:mmse})); return {red,sens,mmse}; };
+  $('nMmse').onclick = e=>{ const on = !e.currentTarget.classList.contains('on'); e.currentTarget.classList.toggle('on', on); e.currentTarget.setAttribute('aria-pressed', on); prm(); };
   $('nProf').onclick = ()=>{
     const a = selOk? s.a:0, b = selOk? s.b:0;
     runJob(AX.noiseProfile(a,b), ev=>{ if(ev.ok){ toast(ev.result.auto? 'En sessiz bölüm bulundu ve örnek alındı':'Gürültü örneği alındı'); if(ev.result.auto){ S.sel={a:ev.result.a,b:ev.result.b}; } S.nTgt='all'; S.nTgtKey=S.sel? S.sel.a+':'+S.sel.b : ''; sheetNoise(); draw(); } });
   };
   if(s) segBind('nTgt', v=>{ S.nTgt=v; sheetNoise(); });
   $('nPrev').onclick = ()=>{ const p=prm(); const [a,b]=tRange(); runJob(AX.preview('noiseReduce', a, b, JSON.stringify(p))); };
-  $('nApply').onclick = ()=>{ const p=prm(); const [a,b]=tRange(); stopPlay(); closeSheet(); runJob(AX.noiseReduce(a, b, p.red, p.sens, JSON.stringify({mmse:p.mmse}))); };
+  $('nApply').onclick = ()=>{ const p=prm(); const [a,b]=tRange(); stopPlay(); closeSheet(); runJob(AX.noiseReduce(a, b, p.red, p.sens)); };
 }
 
 // ---- breath ----
