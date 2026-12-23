@@ -1343,7 +1343,7 @@ const AX = window.AX = {
     saveSettings(); } catch(e){} },
   resetSettings: () => { const intro = !!settings.introDone; settings = Object.assign({}, DEF, {introDone:intro}); saveSettings(); return J(settings); },
   busy: () => busy,
-  version: () => "web 0.6.0",
+  version: () => "web 0.7.0",
   hasMic: () => MIC.granted,
   askMic: () => {
     ctx();
