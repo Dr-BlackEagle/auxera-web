@@ -325,13 +325,30 @@ function mixBed(voice, voff, bed, boff, gain, goff, g, out, ooff, n){
   out.set(h.f32(op, n), ooff);
 }
 const hasBed = () => !!(E && E.ax_duck_new && E.ax_mix_bed);
+// ---------------------------------------------------------------- 0.10.0: montaj Son ses (streaming true-peak limiter)
+/** ax_limit_* as a stream (Dsp.gainLimit / Android MontageMix): push(in, n, out) -> samples written (output lookahead−1
+ *  samples late). gain and ceiling linear. */
+class LimiterNative {
+  constructor(sr, gain, ceiling){ this.h = E.axw_limit_new(sr, gain, ceiling, 2 ** 61); if(!this.h) throw new Error('Bellek yetersiz'); this.cap = 0; this.ip = 0; this.op = 0; }
+  lookahead(){ return this.h ? E.axw_limit_lookahead(this.h) : 0; }
+  push(x, n, out){
+    if(n < 1) return 0;
+    const h = H(E);
+    if(n > this.cap){ h.free(this.ip, this.op); this.cap = Math.max(n, 4096); this.ip = h.alloc(this.cap * 4); this.op = h.alloc(this.cap * 4); }
+    h.f32(this.ip, n).set(x.subarray(0, n));
+    const w = E.axw_limit_push(this.h, this.ip, n, this.op);
+    if(w > 0) out.set(h.f32(this.op, w), 0);
+    return w;
+  }
+  free(){ if(this.h){ E.axw_limit_free(this.h); this.h = 0; } H(E).free(this.ip, this.op); this.ip = this.op = 0; this.cap = 0; }
+}
 
 window.AXCORE = {
   ready: (async () => {
     mod = await compile();
     E = (await WebAssembly.instantiate(mod, {})).exports;
     Object.assign(D, {noiseProfile, noiseReduce, parallelNR, spectralRepair, spectralFill, healGap, declick, LoudMeter, loudness, gainLimit, Dehum, resample, resampleStream, spectrogramPar: spectrogram,
-      FxNative, eqCurve, hasDeclip, declipLevel, chunkJob, DuckNative, mixBed, hasBed});
+      FxNative, eqCurve, hasDeclip, declipLevel, chunkJob, DuckNative, mixBed, hasBed, LimiterNative});
     pool.start();
     return true;
   })(),

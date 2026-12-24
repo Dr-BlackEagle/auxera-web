@@ -207,7 +207,8 @@ class Edl {
       if(h > 0 && lo < h){
         const m = Math.min(h, lo + cnt) - lo; if(this.tmp.length < m) this.tmp = new Float32Array(m);
         const pv = this.s[i-1]; this.readSeg(i-1, pv.start + pv.len + lo, this.tmp, 0, m, pv.gain);
-        for(let k = 0; k < m; k++){ const w = 0.5 + 0.5 * ((lo + k + 0.5) / h); const d = dst + k; out[d] = out[d] * w + this.tmp[k] * (1 - w); }
+        // float arithmetic like Android Edl.read (0.10.0: bit-identical; before, double weights differed by ≤ 1 ulp)
+        for(let k = 0; k < m; k++){ const w = Math.fround(((lo + k + 0.5) / h) * 0.5 + 0.5); const d = dst + k; out[d] = Math.fround(Math.fround(Math.fround(1 - w) * this.tmp[k]) + Math.fround(out[d] * w)); }
       }
       const t = (i + 1 < this.s.length) ? this.hw[i+1] : 0;
       if(t > 0){
@@ -215,7 +216,7 @@ class Edl {
         if(b0 < b1){
           const m = b1 - b0; if(this.tmp.length < m) this.tmp = new Float32Array(m);
           const nx = this.s[i+1]; this.readSeg(i+1, nx.start - (g.len - b0), this.tmp, 0, m, nx.gain);
-          for(let k = 0; k < m; k++){ const x = b0 + k, w = 0.5 + 0.5 * ((g.len - x - 0.5) / t); const di = dst + (x - lo); out[di] = out[di] * w + this.tmp[k] * (1 - w); }
+          for(let k = 0; k < m; k++){ const x = b0 + k, w = Math.fround(((g.len - x - 0.5) / t) * 0.5 + 0.5); const di = dst + (x - lo); out[di] = Math.fround(Math.fround(Math.fround(1 - w) * this.tmp[k]) + Math.fround(out[di] * w)); }
         }
       }
       p = q; i++;
@@ -794,6 +795,7 @@ class Project {
     this.store = meta.store || 'idb'; this.loading = 0;
     this.bed = null; this.firstBed = null; this.bedListen = true;   // music track (part of every history snapshot)
     this.clipSeq = 1;   // 0.9.0: next music clip id (grows project-wide; never reused by history states)
+    this.montage = null;   // 0.10.0: Montaj sayfası (own history; its sources are kept by gc)
   }
   nextClipId(){ return this.clipSeq++; }
   /** mix length: max(voice end, end of the last music clip) */
@@ -812,6 +814,8 @@ class Project {
     if(this.recSrc >= 0) s.add(this.recSrc);
     bedAddSrcs(this.bed, s);
     if(bedBoard && bedBoardProject === this.id) for(const c of bedBoard.clips) s.add(c.src);   // music clipboard
+    if(this.montage) for(const k of this.montage.curRefs()) s.add(k);   // 0.10.0: the montage's voice copy and music
+    if(mtBoardM && mtBoardProject === this.id) for(const c of mtBoardM.clips) s.add(c.src);
     s.delete(SIL); return s;
   }
   needsLoad(){ for(const id of this.residentSet()){ const s = this.sources.get(id); if(s && !s.loaded) return true; } return false; }
@@ -851,15 +855,17 @@ class Project {
     for(const rg of regions){
       const a = Math.max(cur, Math.max(0, rg[0])), b = Math.min(e.total, rg[1]); if(b <= a) continue;
       for(const g of sliceE(e, cur, a)) addMerged(r, g);
-      if(factor >= 0) for(const g of sliceE(e, a, b)) addMerged(r, seg(g.src, g.start, g.len, g.gain * factor));
+      // segment gains are float like Android (Project.withRegions(…, float f): float × float)
+      if(factor >= 0) for(const g of sliceE(e, a, b)) addMerged(r, seg(g.src, g.start, g.len, Math.fround(Math.fround(g.gain) * Math.fround(factor))));
       cur = b;
     }
     for(const g of sliceE(e, cur, e.total)) addMerged(r, g);
     return r;
   }
-  commit(label, next){
+  /** kinds: montage-relevant processing kinds of the step ("eq,comp"; AX.mtWarn), or null */
+  commit(label, next, kinds){
     if(!this.first && total(next) > 0){ this.first = next; this.firstBed = this.bed; }
-    this.undo.push({label, segs: this.segs, bed: this.bed}); while(this.undo.length > MAX_UNDO) this.undo.shift();
+    this.undo.push({label, segs: this.segs, bed: this.bed, kinds: kinds || null}); while(this.undo.length > MAX_UNDO) this.undo.shift();
     this.redo = []; this.segs = next; this._edl = null; this.modified = Date.now();
   }
   /** bed change: one history step, the voice list stays the same object */
@@ -871,9 +877,11 @@ class Project {
     if(segs !== this.segs){ this.segs = segs; this._edl = null; }
     this.bed = nb; this.modified = Date.now();
   }
-  doUndo(){ const s = this.undo.pop(); if(!s) return false; this.redo.push({label: s.label, segs: this.segs, bed: this.bed}); this.segs = s.segs; this.bed = s.bed || null; this._edl = null; this.modified = Date.now(); return true; }
-  doRedo(){ const s = this.redo.pop(); if(!s) return false; this.undo.push({label: s.label, segs: this.segs, bed: this.bed}); this.segs = s.segs; this.bed = s.bed || null; this._edl = null; this.modified = Date.now(); return true; }
+  doUndo(){ const s = this.undo.pop(); if(!s) return false; this.redo.push({label: s.label, segs: this.segs, bed: this.bed, kinds: s.kinds || null}); this.segs = s.segs; this.bed = s.bed || null; this._edl = null; this.modified = Date.now(); return true; }
+  doRedo(){ const s = this.redo.pop(); if(!s) return false; this.undo.push({label: s.label, segs: this.segs, bed: this.bed, kinds: s.kinds || null}); this.segs = s.segs; this.bed = s.bed || null; this._edl = null; this.modified = Date.now(); return true; }
   /** at the "original recording" state: voice is first and bed is firstBed */
+  /** 0.10.0: no music on the main page (Project.stripMusic); history labels stay */
+  stripMusic(){ this.bed = null; this.firstBed = null; for(const u of this.undo) u.bed = null; for(const u of this.redo) u.bed = null; }
   atFirst(){ return !!this.first && this.segs === this.first && bedSame(this.bed, this.firstBed); }
   undoLabel(){ return this.undo.length ? this.undo[this.undo.length - 1].label : ''; }
   redoLabel(){ return this.redo.length ? this.redo[this.redo.length - 1].label : ''; }
@@ -940,11 +948,14 @@ class Project {
     if(clip && clipProject === this.id) addL(clip);
     if(bedBoard && bedBoardProject === this.id) for(const c of bedBoard.clips) s.add(c.src);
     if(this.recSrc >= 0) s.add(this.recSrc);
+    if(this.montage) for(const k of this.montage.refs()) s.add(k);   // 0.10.0: every montage state
+    if(mtBoardM && mtBoardProject === this.id) for(const c of mtBoardM.clips) s.add(c.src);
     return s;
   }
   reclaimable(){
     const cur = new Set(this.segs.map(g => g.src)), orig = new Set((this.first || []).map(g => g.src));
     bedAddSrcs(this.bed, cur); if(this.first) bedAddSrcs(this.firstBed, orig);
+    if(this.montage) for(const k of this.montage.refs()) cur.add(k);
     let keepOrig = 0, all = 0;
     for(const [k, s] of this.sources){ if(cur.has(k)) continue; all += s.bytes(); if(!orig.has(k)) keepOrig += s.bytes(); }
     return [keepOrig, all];
@@ -956,7 +967,7 @@ class Project {
   }
   meta(){
     const flat = l => l ? l.flatMap(g => [g.src, g.start, g.len, g.gain]) : null;
-    const saveU = this.undo.slice(-MAX_SAVED_UNDO), snap = u => u.bed ? [u.label, flat(u.segs), bedSave(u.bed)] : [u.label, flat(u.segs)];   // 3rd item: music track (0.9.0 form, "clips")
+    const saveU = this.undo.slice(-MAX_SAVED_UNDO), snap = u => u.kinds ? [u.label, flat(u.segs), u.bed ? bedSave(u.bed) : null, u.kinds] : u.bed ? [u.label, flat(u.segs), bedSave(u.bed)] : [u.label, flat(u.segs)];   // 3rd item: music track (0.9.0 form, "clips"); 4th: kinds (0.10.0, Android "k")
     const m = {id:this.id, name:this.name, sr:this.sr, created:this.created, modified:this.modified, nextSrc:this.nextSrc, store:this.store,
       segs:flat(this.segs), first:flat(this.first), undo:saveU.map(snap), redo:this.redo.slice(-MAX_SAVED_UNDO).map(snap),
       script:this.script, cues:this.cues, marks:this.marks, recSrc:this.recSrc, recA:this.recA, recB:this.recB,
@@ -968,6 +979,7 @@ class Project {
     if(this.firstBed) m.firstMusic = bedSave(this.firstBed);
     if(this.bed || this.firstBed || this.clipSeq > 1) m.clipSeq = this.clipSeq;
     if(!this.bedListen) m.bedListen = false;
+    if(this.montage) m.montage = 1;   // 0.10.0 (Android project.json "montage":1); the montage itself is kv "mt:<id>"
     return m;
   }
   saveSoon(){ clearTimeout(this.saveT); this.saveT = setTimeout(() => this.save(), 400); }
@@ -1002,7 +1014,9 @@ class Project {
         if(writes.length) await storeOf(this).put(this.id, writes);
       }
       if(this.deleted){ storeOf(this).remove(this.id).catch(() => {}); return; }
-      await tx(['proj'], 'readwrite', t => { t.objectStore('proj').put(m, this.id); });
+      const mt = this.montage, mdoc = mt && mt.dirty ? mt.toDoc() : null; if(mdoc) mt.dirty = false;
+      try { await tx(['proj', 'kv'], 'readwrite', t => { if(mdoc) t.objectStore('kv').put(mdoc, mtKv(this.id)); t.objectStore('proj').put(m, this.id); }); }
+      catch(e){ if(mdoc) mt.dirty = true; throw e; }
       if(cur === this) this.trim();
     } catch(e){
       for(const [s, ci] of list) s.dirty.add(ci);   // try again with the next save
@@ -1033,6 +1047,7 @@ function refreshStorage(){ try { navigator.storage && navigator.storage.estimate
 const prog0 = async f => { progress = Math.max(0, Math.min(1, f)); await sleep0(); };
 async function loadProject(id){
   if(pendingCopy.has(id)) await pendingCopy.get(id);
+  if(closingSaves.has(id)) await closingSaves.get(id).catch(() => {});
   const m = metas.get(id); if(!m) throw new Error('Proje bulunamadı');
   const p = new Project(m);
   p.segs = segsFrom(m.segs);
@@ -1041,8 +1056,8 @@ async function loadProject(id){
   const bedFrom = b => { if(!b) return null; const ok = b.clips.filter(c => known.has(c.src)); return ok.length === b.clips.length ? b : bedWithClips(b, ok); };
   // history item: 0.9.0 track ("clips") or a web 0.8.0 bed, which becomes one clip with that state's own voice length
   const snapBed = (o, segs) => bedFrom(isObj(o) && 'clips' in o ? bedFromJson(o) : bedFromLegacy(o, total(segs), p.sr));
-  p.undo = (m.undo || []).map(u => { const segs = segsFrom(u[1]); return {label: u[0], segs, bed: snapBed(u[2], segs)}; });
-  p.redo = (m.redo || []).map(u => { const segs = segsFrom(u[1]); return {label: u[0], segs, bed: snapBed(u[2], segs)}; });
+  p.undo = (m.undo || []).map(u => { const segs = segsFrom(u[1]); return {label: u[0], segs, bed: snapBed(u[2], segs), kinds: typeof u[3] === 'string' ? u[3] : null}; });
+  p.redo = (m.redo || []).map(u => { const segs = segsFrom(u[1]); return {label: u[0], segs, bed: snapBed(u[2], segs), kinds: typeof u[3] === 'string' ? u[3] : null}; });
   p.clipSeq = Math.max(1, jInt(m.clipSeq, 1));
   if('music' in m || 'firstMusic' in m){ p.bed = bedFrom(bedFromJson(m.music)); p.firstBed = bedFrom(bedFromJson(m.firstMusic)); }
   else if('bed' in m || 'firstBed' in m){   // web 0.8.0 project: one bed -> one clip
@@ -1068,6 +1083,7 @@ async function loadProject(id){
     const s = new Source(sid); s.len = Math.max(0, len); s.loaded = false; p.sources.set(sid, s);
     if(p.nextSrc <= sid) p.nextSrc = sid + 1;
   }
+  const mtSave = await mtAttach(p, m);   // 0.10.0: montage (or old music -> montage)
   await p.ensureResident(f => prog0(f));
   for(const s of p.sources.values()) if(s.loaded){ s.len = Math.min(s.len, s.chunks.length * CH); s.rebuildPeaks(); }
   // a recording that was interrupted (tab closed, crash): keep what reached storage
@@ -1079,8 +1095,795 @@ async function loadProject(id){
     }
     p.recSrc = -1; await p.save();
   }
+  if(mtSave) await p.save();
   p.loaded = true;
   return p;
+}
+
+// =====================================================================================
+// 0.10.0: Montaj sayfası. Port of Montage / MtOps / MontageMix / MtPeaks and the "0.10.0: Montaj sayfası" part of
+// Engine (docs/KOPRU-YENI.md "0.10.0"): one montage per project (a copy of the voice at "Müziğe oturt" time + voice and
+// music tracks, 0.9.0 clip model), its own undo/redo history, a live voice effect chain (EQ / Dinamik / Sert S / LUFS),
+// music EQ, ducking, "Son ses" (loudness target + true-peak limiter). Playback and export read the same mixer, so they
+// are identical. The main page is voice only (no music); old web 0.8.0/0.9.x projects with music become a montage.
+// Stored in IndexedDB 'kv' under "mt:<project>" (Android: montage.json); the project index has "montage": 1.
+// =====================================================================================
+let legacyMusic = false;   // test hook only (Android Project.legacyMusic): the 0.9.x main page with music
+const MT_VOICE_SRC = 0, MT_MAX_HIST = 100, MT_SAVED_HIST = 50, MT_VGAIN_MIN = -40, MT_VGAIN_MAX = 12;
+const mtKv = id => 'mt:' + id;
+const MT_LOCKED_MSG = 'Müzik artık Montaj sayfasında';
+
+/** SHA-1 (synchronous; measurement cache keys, like Montage.sha: first 12 bytes in hex) */
+function sha1hex(bytes){
+  const ml = bytes.length, nb = ((ml + 9 + 63) >> 6) << 6, m = new Uint8Array(nb); m.set(bytes); m[ml] = 0x80;
+  const dv = new DataView(m.buffer), bits = ml * 8; dv.setUint32(nb - 4, bits >>> 0); dv.setUint32(nb - 8, Math.floor(bits / 4294967296));
+  let h0 = 0x67452301, h1 = 0xEFCDAB89 | 0, h2 = 0x98BADCFE | 0, h3 = 0x10325476, h4 = 0xC3D2E1F0 | 0; const w = new Int32Array(80);
+  for(let o = 0; o < nb; o += 64){
+    for(let i = 0; i < 16; i++) w[i] = dv.getInt32(o + i * 4);
+    for(let i = 16; i < 80; i++){ const x = w[i-3] ^ w[i-8] ^ w[i-14] ^ w[i-16]; w[i] = (x << 1) | (x >>> 31); }
+    let a = h0, b = h1, c = h2, d = h3, e = h4;
+    for(let i = 0; i < 80; i++){
+      let f, k;
+      if(i < 20){ f = (b & c) | (~b & d); k = 0x5A827999; } else if(i < 40){ f = b ^ c ^ d; k = 0x6ED9EBA1; }
+      else if(i < 60){ f = (b & c) | (b & d) | (c & d); k = 0x8F1BBCDC | 0; } else { f = b ^ c ^ d; k = 0xCA62C1D6 | 0; }
+      const t = (((a << 5) | (a >>> 27)) + f + e + k + w[i]) | 0; e = d; d = c; c = (b << 30) | (b >>> 2); b = a; a = t;
+    }
+    h0 = (h0 + a) | 0; h1 = (h1 + b) | 0; h2 = (h2 + c) | 0; h3 = (h3 + d) | 0; h4 = (h4 + e) | 0;
+  }
+  return [h0, h1, h2, h3, h4].map(v => (v >>> 0).toString(16).padStart(8, '0')).join('');
+}
+const mtSha = s => sha1hex(new TextEncoder().encode(s)).slice(0, 24);
+/** canonical JSON (sorted keys): content keys must not depend on key order */
+function canon(v){
+  if(Array.isArray(v)) return '[' + v.map(canon).join(',') + ']';
+  if(isObj(v)) return '{' + Object.keys(v).sort().filter(k => v[k] !== undefined).map(k => J(k) + ':' + canon(v[k])).join(',') + '}';
+  return v === undefined ? 'null' : J(v);
+}
+const deep = v => v == null ? v : JSON.parse(J(v));
+/** Project.segsHash: content key of a segment list (String.hashCode of the list text + its length) */
+const segsHashCache = new WeakMap();
+function segsHash(l){
+  let h = segsHashCache.get(l); if(h) return h;
+  let s = '[';
+  for(let i = 0; i < l.length; i++){ const g = l[i]; if(i) s += ','; s += g.src + ',' + g.start + ',' + g.len + ',' + (g.gain === 1 ? '1' : String(g.gain)); }
+  s += ']';
+  let x = 0; for(let i = 0; i < s.length; i++) x = (Math.imul(31, x) + s.charCodeAt(i)) | 0;
+  h = (x >>> 0).toString(16) + ':' + s.length; segsHashCache.set(l, h); return h;
+}
+/** voice clip: src 0 = the voice copy (snap), no loop */
+const mtVClip = (id, snapLen, srcStart, pos, len, g, fi, fo) => makeClip(id, MT_VOICE_SRC, 'Ses', snapLen, srcStart, pos, len, false, g, fi, fo);
+const mtVClipJson = c => ({id:c.id, srcStart:c.srcStart, len:c.len, pos:c.pos, gainDb:c.gainDb, fadeIn:c.fadeIn, fadeOut:c.fadeOut});
+const mtEnd = cs => cs.length ? clipEnd(cs[cs.length - 1]) : 0;
+
+/** montage state (Montage.St); treated as immutable once committed (copy() to change) */
+class MtSt {
+  constructor(){
+    this.snap = []; this.snapKey = ''; this.snapLen = 0; this.voice = []; this.music = [];
+    this.vLock = false; this.vMute = false; this.vSolo = false; this.vGain = 0;
+    this.mLock = false; this.mMute = false; this.mSolo = false; this.mGain = BED_GAIN_DEF;
+    this.fx = []; this.eq = {on:false, bands:[]};
+    this.duckOn = true; this.duckAmt = -10; this.duckThr = -40; this.duckAtk = 80; this.duckRel = 600; this.duckLook = 120;
+    this.masterOn = false; this.mLufs = -16; this.mTp = -1; this._key = null;
+  }
+  copy(){ const c = new MtSt(); Object.assign(c, this); c._key = null; return c; }
+  voiceEnd(){ return mtEnd(this.voice); }
+  musicEnd(){ return mtEnd(this.music); }
+  len(){ return Math.max(this.voiceEnd(), this.musicEnd()); }
+  musicBed(){ return makeBed(this.mGain, this.duckOn, this.duckAmt, this.duckThr, this.duckAtk, this.duckRel, this.duckLook, this.music); }
+  eqActive(){ const e = this.eq; return isObj(e) && jBool(e.on, false) && Array.isArray(e.bands) && e.bands.length > 0; }
+  untouched(){ if(this.voice.length !== 1) return false; const c = this.voice[0]; return c.pos === 0 && c.srcStart === 0 && c.len === this.snapLen && c.gainDb === 0 && c.fadeIn === 0 && c.fadeOut === 0; }
+  voiceAudible(){ return !this.vMute && (!(this.vSolo || this.mSolo) || this.vSolo); }
+  musicAudible(){ return !this.mMute && (!(this.vSolo || this.mSolo) || this.mSolo); }
+  duckJson(){ return {on:this.duckOn, amountDb:this.duckAmt, thrDb:this.duckThr, atk:this.duckAtk, rel:this.duckRel, look:this.duckLook}; }
+  setDuck(d){
+    this.duckOn = jBool(d.on, this.duckOn);
+    this.duckAmt = bclamp(jNum(d.amountDb, this.duckAmt), -40, 0, -10); this.duckThr = bclamp(jNum(d.thrDb, this.duckThr), -80, 0, -40);
+    this.duckAtk = bclamp(jNum(d.atk, this.duckAtk), 1, 2000, 80); this.duckRel = bclamp(jNum(d.rel, this.duckRel), 10, 5000, 600);
+    this.duckLook = bclamp(jNum(d.look, this.duckLook), 0, 500, 120);
+  }
+  /** stored form (montage document); the content key is its canonical text */
+  toJson(){
+    return {snap:this.snapKey, snapLen:this.snapLen,
+      voice:{lock:this.vLock, mute:this.vMute, solo:this.vSolo, gainDb:this.vGain, fx:deep(this.fx), clips:this.voice.map(mtVClipJson)},
+      music:{lock:this.mLock, mute:this.mMute, solo:this.mSolo, gainDb:this.mGain, eq:deep(this.eq), duck:this.duckJson(), clips:this.music.map(clipJson)},
+      master:{on:this.masterOn, lufs:this.mLufs, tp:this.mTp}};
+  }
+  key(){ if(this._key == null) this._key = canon(this.toJson()); return this._key; }
+  static fromJson(o, snaps){
+    if(!isObj(o)) return null;
+    const s = new MtSt(); s.snapKey = jStr(o.snap, '');
+    const sg = snaps.get(s.snapKey); if(!sg) return null;
+    s.snap = sg; s.snapLen = total(sg);
+    const v = isObj(o.voice) ? o.voice : null, m = isObj(o.music) ? o.music : null, ms = isObj(o.master) ? o.master : null;
+    if(v){
+      s.vLock = jBool(v.lock, false); s.vMute = jBool(v.mute, false); s.vSolo = jBool(v.solo, false);
+      s.vGain = bclamp(jNum(v.gainDb, 0), MT_VGAIN_MIN, MT_VGAIN_MAX, 0);
+      s.fx = Array.isArray(v.fx) ? deep(v.fx) : [];
+      const cs = [];
+      for(const c of (Array.isArray(v.clips) ? v.clips : [])) if(isObj(c) && jInt(c.len, 0) > 0)
+        cs.push(mtVClip(jInt(c.id, 0), s.snapLen, jInt(c.srcStart, 0), jInt(c.pos, 0), jInt(c.len, 0), jNum(c.gainDb, 0), jNum(c.fadeIn, 0), jNum(c.fadeOut, 0)));
+      s.voice = MtSt.sane(cs, true);
+    }
+    if(m){
+      s.mLock = jBool(m.lock, false); s.mMute = jBool(m.mute, false); s.mSolo = jBool(m.solo, false);
+      s.mGain = bclamp(jNum(m.gainDb, BED_GAIN_DEF), BED_GAIN_MIN, BED_GAIN_MAX, BED_GAIN_DEF);
+      if(isObj(m.eq)) s.eq = deep(m.eq);
+      if(isObj(m.duck)) s.setDuck(m.duck);
+      const cs = []; for(const x of (Array.isArray(m.clips) ? m.clips : [])){ const c = clipFromJson(x); if(c) cs.push(c); }
+      s.music = MtSt.sane(cs, false);
+    }
+    if(ms){ s.masterOn = jBool(ms.on, false); s.mLufs = bclamp(jNum(ms.lufs, -16), -40, -5, -16); s.mTp = bclamp(jNum(ms.tp, -1), -9, 0, -1); }
+    return s;
+  }
+  /** sorted, no overlap (a damaged file loses the overlapping clip); a voice clip lies inside the copy */
+  static sane(cs, voice){
+    cs.sort((x, y) => x.pos - y.pos);
+    const ok = []; let end = 0;
+    for(const c of cs){
+      if(c.pos < end || c.len <= 0) continue;
+      if(voice && (c.srcStart < 0 || c.srcStart + c.len > c.srcLen)) continue;
+      ok.push(c); end = clipEnd(c);
+    }
+    return ok;
+  }
+}
+
+class Montage {
+  constructor(p){ this.p = p; this.cur = null; this.undo = []; this.redo = []; this.seq = 1; this.meas = new Map(); this.dirty = false; this.edls = new Map(); }
+  nextId(){ return this.seq++; }
+  /** a copy of the voice as it is now: voice track one clip (pos 0, whole), no music */
+  static create(p){
+    const m = new Montage(p), s = new MtSt();
+    s.snap = p.segs; s.snapKey = segsHash(p.segs); s.snapLen = total(p.segs);
+    if(s.snapLen > 0) s.voice = [mtVClip(m.nextId(), s.snapLen, 0, 0, s.snapLen, 0, 0, 0)];
+    m.cur = s; m.dirty = true; return m;
+  }
+  /** old (0.8.0/0.9.x) project with music: voice copy = the project's voice now, music track = the old clips as they are */
+  static fromLegacy(p, bed){
+    const m = new Montage(p); m.seq = Math.max(p.clipSeq, bedMaxId(bed) + 1);
+    const s = new MtSt(); s.snap = p.segs; s.snapKey = segsHash(p.segs); s.snapLen = total(p.segs);
+    if(s.snapLen > 0) s.voice = [mtVClip(m.nextId(), s.snapLen, 0, 0, s.snapLen, 0, 0, 0)];
+    s.music = bed.clips.slice(); s.mGain = bed.gainDb; s.duckOn = bed.duckOn; s.duckAmt = bed.duckAmountDb; s.duckThr = bed.duckThrDb;
+    s.duckAtk = bed.duckAtkMs; s.duckRel = bed.duckRelMs; s.duckLook = bed.duckLookMs;
+    m.cur = s; m.dirty = true; return m;
+  }
+  commit(label, n){
+    if(n.key() === this.cur.key()) return false;
+    this.undo.push({label, st: this.cur}); while(this.undo.length > MT_MAX_HIST) this.undo.shift();
+    this.redo = []; this.cur = n; this.dirty = true; return true;
+  }
+  undoStep(){ const h = this.undo.pop(); if(!h) return null; this.redo.push({label: h.label, st: this.cur}); this.cur = h.st; this.dirty = true; return h.label; }
+  redoStep(){ const h = this.redo.pop(); if(!h) return null; this.undo.push({label: h.label, st: this.cur}); this.cur = h.st; this.dirty = true; return h.label; }
+  undoLabel(){ return this.undo.length ? this.undo[this.undo.length - 1].label : ''; }
+  redoLabel(){ return this.redo.length ? this.redo[this.redo.length - 1].label : ''; }
+  stale(){ return segsHash(this.p.segs) !== this.cur.snapKey; }
+  snapEdl(s){
+    let e = this.edls.get(s.snapKey);
+    if(!e){ if(this.edls.size > 6) this.edls.clear(); e = new Edl(this.p.sources, s.snap, this.p.sr); this.edls.set(s.snapKey, e); }
+    return e;
+  }
+  states(){ return [this.cur, ...this.undo.map(h => h.st), ...this.redo.map(h => h.st)]; }
+  /** sources of every state (current, undo, redo): gc keeps them */
+  refs(){ const r = new Set(); for(const s of this.states()){ for(const g of s.snap) r.add(g.src); for(const c of s.music) r.add(c.src); } return r; }
+  /** sources needed right now (current state) */
+  curRefs(){ const r = new Set(); for(const g of this.cur.snap) r.add(g.src); for(const c of this.cur.music) r.add(c.src); return r; }
+  /** states whose sources are gone (damaged project) are repaired / dropped (Montage.repair) */
+  repair(){
+    const p = this.p, segsOk = l => l.every(g => g.src === SIL || p.sources.has(g.src)), ok = s => segsOk(s.snap) && s.music.every(c => p.sources.has(c.src));
+    const curBad = !ok(this.cur); let any = curBad;
+    const nu = this.undo.filter(h => ok(h.st)), nr = this.redo.filter(h => ok(h.st));
+    if(nu.length !== this.undo.length || nr.length !== this.redo.length) any = true;
+    this.undo = nu; this.redo = nr;
+    if(curBad){
+      const n = this.cur.copy();
+      if(!segsOk(n.snap)){
+        n.snap = p.segs; n.snapKey = segsHash(p.segs); n.snapLen = total(p.segs);
+        n.voice = n.snapLen > 0 ? [mtVClip(this.nextId(), n.snapLen, 0, 0, n.snapLen, 0, 0, 0)] : [];
+      }
+      n.music = n.music.filter(c => { const s = p.sources.get(c.src); return s && s.len > 0; });
+      this.cur = n; this.undo = []; this.redo = [];
+    }
+    if(any) this.dirty = true;
+    return any;
+  }
+  // ---- measurement cache (LinkedHashMap in access order, at most 24)
+  measGet(k){ const v = this.meas.get(k); if(v !== undefined){ this.meas.delete(k); this.meas.set(k, v); } return v; }
+  measPut(k, v){ this.meas.delete(k); this.meas.set(k, v); while(this.meas.size > 24) this.meas.delete(this.meas.keys().next().value); this.dirty = true; }
+  // ---- stored form (Android montage.json fields; segment lists in the web's flat form)
+  toDoc(){
+    const flat = l => l.flatMap(g => [g.src, g.start, g.len, g.gain]), snaps = {};
+    const u = this.undo.slice(-MT_SAVED_HIST), rd = this.redo.slice(-MT_SAVED_HIST);
+    snaps[this.cur.snapKey] = flat(this.cur.snap);
+    const ua = u.map(h => { snaps[h.st.snapKey] = flat(h.st.snap); return {l: h.label, s: h.st.toJson()}; });
+    const ra = rd.map(h => { snaps[h.st.snapKey] = flat(h.st.snap); return {l: h.label, s: h.st.toJson()}; });
+    const mo = {}; for(const [k, v] of this.meas) mo[k] = v;
+    return {v:1, seq:this.seq, snaps, cur:this.cur.toJson(), undo:ua, redo:ra, meas:mo};
+  }
+  static load(p, o){
+    if(!isObj(o)) return null;
+    const snaps = new Map(); if(isObj(o.snaps)) for(const k of Object.keys(o.snaps)) snaps.set(k, segsFrom(o.snaps[k]));
+    // a copy with the same content as the main page's list is that very list (memory; Edl cache is by key anyway)
+    const mk = segsHash(p.segs); if(snaps.has(mk)) snaps.set(mk, p.segs);
+    const m = new Montage(p); m.cur = MtSt.fromJson(o.cur, snaps); if(!m.cur) return null;
+    m.seq = Math.max(1, jInt(o.seq, 1));
+    for(const h of (Array.isArray(o.undo) ? o.undo : [])){ const s = isObj(h) ? MtSt.fromJson(h.s, snaps) : null; if(s) m.undo.push({label: jStr(h.l, ''), st: s}); }
+    for(const h of (Array.isArray(o.redo) ? o.redo : [])){ const s = isObj(h) ? MtSt.fromJson(h.s, snaps) : null; if(s) m.redo.push({label: jStr(h.l, ''), st: s}); }
+    if(isObj(o.meas)) for(const k of Object.keys(o.meas)) if(isObj(o.meas[k])) m.meas.set(k, o.meas[k]);
+    let mx = 0; for(const s of m.states()){ for(const c of s.voice) mx = Math.max(mx, c.id); for(const c of s.music) mx = Math.max(mx, c.id); }
+    m.seq = Math.max(m.seq, mx + 1);
+    return m;
+  }
+  // ---- measured gains (LUFS steps, Son ses); a missing measurement -> ok false
+  gains(s){
+    const fx = s.fx, sr = this.p.sr, g = {lufs: new Array(fx.length).fill(NaN), lufsInfo: new Array(fx.length).fill(null), ok: true, master: false, masterLin: 1, ceilLin: 1, masterInfo: null};
+    for(let k = 0; k < fx.length; k++){
+      const st = fx[k];
+      if(isObj(st) && jBool(st.on, true) && st.t === 'lufs'){
+        const v = this.measGet(mtVoiceKey(s, k, sr));
+        if(!v) g.ok = false; else { g.lufs[k] = undb(jNum(v.gainDb, 0)); g.lufsInfo[k] = v; }
+      }
+    }
+    if(s.masterOn){
+      const v = this.measGet(mtMasterKey(s, sr));
+      if(!v) g.ok = false; else { g.master = true; g.masterInfo = v; g.masterLin = undb(jNum(v.gainDb, 0)); g.ceilLin = jNum(v.ceilLin, 1); }
+    }
+    return g;
+  }
+  uiJson(boards){
+    const s = this.cur, g = this.gains(s);
+    const fx = deep(s.fx);
+    for(let k = 0; k < fx.length; k++) if(g.lufsInfo[k]){ const mi = g.lufsInfo[k], x = {gainDb: jNum(mi.gainDb, 0)}; if('from' in mi) x.from = jNum(mi.from, NaN); fx[k].meas = x; }
+    const ms = {on:s.masterOn, lufs:s.mLufs, tp:s.mTp};
+    if(g.masterInfo){ const mi = g.masterInfo; ms.measured = mi.silent ? {silent:true} : {lufs:jNum(mi.lufs, NaN), tp:jNum(mi.tp, NaN), gainDb:jNum(mi.gainDb, NaN), limited:jBool(mi.limited, false)}; }
+    return {len:s.len(), sr:this.p.sr, voiceLen:s.snapLen, stale:this.stale(), untouched:s.untouched(),
+      canUndo:this.undo.length > 0, canRedo:this.redo.length > 0, undoLabel:this.undoLabel(), redoLabel:this.redoLabel(),
+      clip: boards || {voice:0, music:0}, fresh:g.ok,
+      tracks:{voice:{lock:s.vLock, mute:s.vMute, solo:s.vSolo, gainDb:s.vGain, end:s.voiceEnd(), fx, clips:s.voice.map(mtVClipJson)},
+        music:{lock:s.mLock, mute:s.mMute, solo:s.mSolo, gainDb:s.mGain, end:s.musicEnd(), eq:deep(s.eq), duck:s.duckJson(), clips:s.music.map(clipJson)}},
+      master:ms};
+  }
+}
+/** content of the voice track up to step k (copy + voice clips + steps [0..k]) */
+function mtVoiceKey(s, k, sr){
+  let b = 'v1|' + sr + '|' + s.snapKey + '|';
+  for(const c of s.voice) b += canon(mtVClipJson(c));
+  const fx = s.fx;
+  for(let i = 0; i <= k && i < fx.length; i++){ const st = fx[i]; if(isObj(st) && jBool(st.on, true)) b += '|' + i + ':' + canon(st); }
+  return mtSha(b);
+}
+/** the mix before Son ses (no Lock/Mute/Solo) + the Son ses settings */
+function mtMasterKey(s, sr){ const c = s.copy(); c.vLock = c.vMute = c.vSolo = false; c.mLock = c.mMute = c.mSolo = false; c.masterOn = true; return mtSha('m1|' + sr + '|' + c.key()); }
+
+// ---- MtOps: clip operations on one track (pure; errors thrown as BedErr, Turkish)
+const MtOps = {
+  box: cs => cs.length ? bedFresh(cs) : null,
+  unbox: b => b ? b.clips.slice() : [],
+  /** BedOps messages are written for music; the voice track says "Ses …" */
+  msg: (m, voice) => !voice || m == null ? m : m.split('Panodaki müziğin dosyası').join('Panodaki ses').split('Müzik').join('Ses').split('müzik').join('ses'),
+  index(cs, id){ for(let i = 0; i < cs.length; i++) if(cs[i].id === id) return i; return -1; },
+  ids(j){
+    if(Array.isArray(j.clips)) return j.clips.map(v => jInt(v, 0));
+    const id = jInt(j.clip, 0); return id > 0 ? [id] : [];
+  },
+  need(cs, ids, voice){
+    if(!ids.length) throw bErr(voice ? 'Ses parçası seçili değil' : 'Müzik parçası seçili değil');
+    for(const id of ids) if(MtOps.index(cs, id) < 0) throw bErr(voice ? 'Ses parçası bulunamadı' : 'Müzik parçası bulunamadı');
+  },
+  res: cs => ({cs, changed: true, ids: [], extra: {}}),
+  wrap(fn, voice){ try { return fn(); } catch(e){ if(e instanceof BedErr) throw bErr(MtOps.msg(e.message, voice)); throw e; } },
+  split(cs, ids, at, sr, gen, voice){
+    const targets = [];
+    if(!ids.length){
+      for(const c of cs) if(c.pos < at && at < clipEnd(c)) targets.push(c.id);
+      if(!targets.length) throw bErr(voice ? 'İmleçte ses parçası yok' : 'İmleçte müzik parçası yok');
+    } else {
+      MtOps.need(cs, ids, voice);
+      for(const id of ids){ const c = cs[MtOps.index(cs, id)]; if(c.pos < at && at < clipEnd(c)) targets.push(id); }
+      if(!targets.length) throw bErr('İmleç seçili parçanın içinde değil');
+    }
+    let b = MtOps.box(cs); const res = MtOps.res(cs);
+    MtOps.wrap(() => { for(const id of targets){ const r = BedOps.split(b, id, at, sr, gen); b = r.bed; res.ids.push(...r.ids); } }, voice);
+    res.cs = MtOps.unbox(b); return res;
+  },
+  deleteClips(cs, ids, voice){
+    MtOps.need(cs, ids, voice); const del = new Set(ids);
+    const res = MtOps.res(cs.filter(c => !del.has(c.id))); res.ids.push(...ids); return res;
+  },
+  deleteRange(cs, a, e, sr, gen, voice){
+    return MtOps.wrap(() => { const r = BedOps.deleteRange(MtOps.box(cs), a, e, sr, gen), res = MtOps.res(MtOps.unbox(r.bed)); res.ids.push(...r.ids); return res; }, voice);
+  },
+  copyClips(cs, ids, voice){
+    MtOps.need(cs, ids, voice); const sel = new Set(ids), ps = cs.filter(c => sel.has(c.id)), p0 = ps[0].pos;
+    const out = ps.map(c => clipAt(c, c.pos - p0, c.len, c.srcStart, c.fadeIn, c.fadeOut, 0));
+    return {clips: out, span: clipEnd(out[out.length - 1])};
+  },
+  copyRange(cs, a, e, sr, voice){ return MtOps.wrap(() => BedOps.copyRange(MtOps.box(cs), a, e, sr), voice); },
+  paste(cs, bd, at, sr, gen, voice){
+    return MtOps.wrap(() => { const r = BedOps.paste(MtOps.box(cs), bd, at, sr, gen), res = MtOps.res(MtOps.unbox(r.bed)); res.ids.push(...r.ids); res.extra.shrunk = !!r.extra.shrunk; return res; }, voice);
+  },
+  /** the selected clips move together by delta; a clip outside the group stops the whole group (no jumping), not left of 0 */
+  move(cs, ids, delta, voice){
+    MtOps.need(cs, ids, voice); const sel = new Set(ids);
+    let maxR = BED_INF, maxL = BED_INF;
+    for(let i = 0; i < cs.length; i++){
+      const g = cs[i]; if(!sel.has(g.id)) continue;
+      maxL = Math.min(maxL, g.pos);
+      for(let k = i + 1; k < cs.length; k++) if(!sel.has(cs[k].id)){ maxR = Math.min(maxR, cs[k].pos - clipEnd(g)); break; }
+      for(let k = i - 1; k >= 0; k--) if(!sel.has(cs[k].id)){ maxL = Math.min(maxL, g.pos - clipEnd(cs[k])); break; }
+    }
+    const d = Math.max(-Math.max(0, maxL), Math.min(Math.max(0, maxR), delta)) + 0;
+    const res = MtOps.res(cs); res.ids.push(...ids); res.extra.delta = d;
+    if(d === 0){ res.changed = false; return res; }
+    const out = cs.map(c => sel.has(c.id) ? clipAt(c, c.pos + d, c.len, c.srcStart, c.fadeIn, c.fadeOut, c.id) : c);
+    out.sort((x, y) => x.pos - y.pos); res.cs = out; return res;
+  },
+  trim(cs, id, edge, to, sr, voice){
+    if(MtOps.index(cs, id) < 0) throw bErr(voice ? 'Ses parçası bulunamadı' : 'Müzik parçası bulunamadı');
+    return MtOps.wrap(() => { const r = BedOps.trim(MtOps.box(cs), id, edge, to, sr), res = MtOps.res(MtOps.unbox(r.bed)); res.changed = r.changed; res.ids.push(id); return res; }, voice);
+  },
+  clipSet(cs, ids, j, sr, voice){
+    MtOps.need(cs, ids, voice);
+    // org.json: put(NaN) throws inside the try, so the remaining keys are not taken
+    const q = {}; let okq = true;
+    for(const k of ['gainDb', 'fadeIn', 'fadeOut']) if(okq && k in j){ const v = jNum(j[k], NaN); if(!isFinite(v)){ okq = false; break; } q[k] = v; }
+    if(okq && !voice && 'loop' in j) q.loop = jBool(j.loop, false);
+    let b = MtOps.box(cs), any = false; const res = MtOps.res(cs);
+    MtOps.wrap(() => { for(const id of ids){ const r = BedOps.clip(b, id, q, sr); if(r.changed){ b = r.bed; any = true; } res.ids.push(id); } }, voice);
+    res.cs = MtOps.unbox(b); res.changed = any; return res;
+  },
+  /** music file: on an empty track at `at`, loop on, len = (voice end − at) or the file, fades 1 s / 2 s; else BedOps.add */
+  add(cs, src, name, srcLen, at, voiceEnd, sr, gen){
+    at = Math.max(0, at);
+    if(!cs.length){
+      const len = voiceEnd > at ? voiceEnd - at : srcLen;
+      const c = makeClip(gen(), src, name, srcLen, 0, at, len, true, 0, 1, 2), res = MtOps.res([c]); res.ids.push(c.id); return res;
+    }
+    const r = BedOps.add(MtOps.box(cs), src, name, srcLen, at, sr, gen), res = MtOps.res(MtOps.unbox(r.bed)); res.ids.push(...r.ids);
+    res.extra.shrunk = !!r.extra.shrunk; return res;
+  },
+  /** 10 ms frame RMS (dBFS) of the clip's raw voice */
+  frames(snap, c, sr){
+    const hop = Math.max(1, jround(0.01 * sr)), nf = Math.trunc(c.len / hop), db = new Float64Array(nf), buf = new Float32Array(hop * 100);
+    for(let f0 = 0; f0 < nf; f0 += 100){
+      const nfc = Math.min(100, nf - f0);
+      snap.read(c.srcStart + f0 * hop, buf, 0, nfc * hop);
+      for(let f = 0; f < nfc; f++){ let s = 0; for(let i = f * hop; i < (f + 1) * hop; i++) s += buf[i] * buf[i]; db[f0 + f] = 10 * Math.log10(s / hop + 1e-20); }
+    }
+    return db;
+  },
+  pct: (a, q) => a.length ? a[Math.min(a.length - 1, Math.max(0, jround(q * (a.length - 1))))] : -200,
+  autoThresh(all){
+    const a = [], act = [];
+    for(const d of all) for(const v of d){ a.push(v); if(v > -60) act.push(v); }
+    if(!act.length) return NaN;
+    a.sort((x, y) => x - y); act.sort((x, y) => x - y);
+    const speech = MtOps.pct(act, 0.75), noise = MtOps.pct(a, 0.10);
+    let t = Math.max(speech - 20, noise + 6); t = Math.min(t, speech - 6);
+    return Math.max(-70, Math.min(-20, t));
+  },
+  /** split the selected (else all) voice clips in the middle of every inner silence ≥ minSilMs; the sound stays */
+  sentences(cs, ids, snap, threshDb, minSilMs, sr, gen){
+    let targets;
+    if(!ids.length) targets = cs.slice();
+    else { MtOps.need(cs, ids, true); targets = ids.map(id => cs[MtOps.index(cs, id)]); }
+    if(!targets.length) throw bErr('Ses izinde parça yok');
+    const fr = targets.map(c => MtOps.frames(snap, c, sr));
+    const thr = isFinite(threshDb) ? Math.max(-100, Math.min(0, threshDb)) : MtOps.autoThresh(fr);
+    const hop = Math.max(1, jround(0.01 * sr)), minF = Math.max(1, jround(Math.max(50, minSilMs) / 1000 / 0.01)), m = bMinLen(sr);
+    const cuts = [];
+    for(let t = 0; t < targets.length && thr === thr; t++){
+      const c = targets[t], d = fr[t]; let i = 0;
+      while(i < d.length){
+        if(d[i] >= thr){ i++; continue; }
+        let j = i; while(j < d.length && d[j] < thr) j++;
+        if(i > 0 && j < d.length && j - i >= minF){ const at = c.pos + Math.floor((i * hop + j * hop) / 2); if(at - c.pos >= m && clipEnd(c) - at >= m) cuts.push(at); }
+        i = j;
+      }
+    }
+    const res = MtOps.res(cs); res.extra.splits = cuts.length; res.extra.threshDb = thr === thr ? jround(thr * 10) / 10 : null;
+    if(!cuts.length){ res.changed = false; return res; }
+    let b = MtOps.box(cs);
+    for(const at of cuts){
+      let id = -1; for(const c of b.clips) if(c.pos < at && at < clipEnd(c)) id = c.id;
+      if(id < 0) continue;
+      const r = BedOps.split(b, id, at, sr, gen); b = r.bed; res.ids.push(r.ids[1]);
+    }
+    res.cs = MtOps.unbox(b); return res;
+  },
+  check: cs => cs.length ? BedOps.check(bedFresh(cs)) : null,
+};
+
+// ---- MontageMix: the montage mixer (playback, measurement, export read the same one)
+const MM_MIX = 0, MM_VOICE = 1, MM_MUSIC = 2, MM_CAP = 1 << 16, MM_CH = 4096;
+/** voice lane: the source is the voice copy's reader */
+class VLane extends Lane {
+  constructor(c, rd, sr, mL, mR){ super(c, null, sr, mL, mR); this.rd = rd; }
+  read(p, out, off, n){ this.rd.read(this.c.srcStart + (p - this.pos), out, off, n); }
+}
+/** micro fades only on an edge cut from inside the copy (not the copy's start/end, not a seamless split) */
+function mtVoiceLanes(cs, snap, sr){
+  const l = [];
+  for(let i = 0; i < cs.length; i++){
+    const c = cs[i];
+    const mL = !(i > 0 && bedSmooth(cs[i - 1], c, sr)) && c.srcStart !== 0;
+    const mR = !(i + 1 < cs.length && bedSmooth(c, cs[i + 1], sr)) && c.srcStart + c.len !== c.srcLen;
+    l.push(new VLane(c, snap, sr, mL, mR));
+  }
+  return l;
+}
+/** streaming EQ / Dinamik / Sert S step (Engine.streamProc: the same core objects as the main page tools) */
+function mtStreamProc(st, sr){
+  const t = st.t;
+  if(t === 'eq') return new D.FxNative('eq', sr, {bands: flatBands(st.bands)});
+  if(t === 'comp') return new D.FxNative('comp', sr, compParams(st));
+  return new D.FxNative('deess', sr, deessParams(st));
+}
+class MontageMix {
+  /** fxLimit: only the first fxLimit voice steps (measurement; −1 = all); g: measured gains; master: Son ses (MIX only);
+   *  allAudible: Mute/Solo ignored (measurement, track exports) */
+  constructor(st, srcs, snap, sr, mode, fxLimit, g, master, allAudible){
+    this.st = st; this.sr = sr; this.mode = mode; this.len = st.len();
+    this.vAud = allAudible || st.voiceAudible(); this.mAud = allAudible || st.musicAudible();
+    this.h = bedMicro(sr); this.vl = mtVoiceLanes(st.voice, snap, sr);
+    const fx = st.fx, n = fxLimit < 0 ? fx.length : Math.min(fxLimit, fx.length);
+    this.steps = []; this.gk = [];
+    for(let k = 0; k < n; k++){
+      const s = fx[k]; if(!isObj(s) || !jBool(s.on, true)) continue;
+      const t = jStr(s.t, '');
+      if(t === 'lufs'){ this.steps.push(s); this.gk.push(g && k < g.lufs.length && g.lufs[k] === g.lufs[k] ? g.lufs[k] : 1.0); }
+      else if(t === 'eq' || t === 'comp' || t === 'deess'){ this.steps.push(s); this.gk.push(NaN); }
+    }
+    this.vgOn = fxLimit < 0 && st.vGain !== 0;   // measurement: the track gain comes after the LUFS step
+    this.vg = axExp(st.vGain * LN10_20);
+    this.bed = st.musicBed(); this.gm = bedGainLin(this.bed);
+    this.musicOn = st.music.length > 0 && mode !== MM_VOICE;
+    this.ml = bedLanes(this.bed, srcs, sr);
+    let eb = null; if(st.eqActive()){ try { eb = flatBands(st.eq.bands); } catch(e){ eb = null; } }
+    this.eqBands = eb;
+    let lk = 0; if(this.musicOn && st.duckOn){ const d = this.newDuck(); lk = d.lookahead(); d.free(); }
+    this.look = lk;
+    this.useMaster = !!(master && mode === MM_MIX && g && g.master);
+    this.mGain = this.useMaster ? g.masterLin : 1; this.mCeil = this.useMaster ? g.ceilLin : 1;
+    this.la = Math.max(8, Math.floor(sr * 0.0015 + 0.5));
+    this.warm = Math.max(2 * sr, jround(8.0 * st.duckRel * sr / 1000.0)) + this.look + this.la;
+    const C = MM_CH;
+    this.vb = new Float32Array(this.look + C); this.oq = new Float32Array(2 * C + this.la + 8); this.oqN = 0;
+    this.raw = new Float32Array(C); this.tmp = new Float32Array(C); this.gbuf = new Float32Array(C); this.dbuf = new Float32Array(C);
+    this.zero = new Float32Array(C); this.pm = new Float32Array(C); this.lo = new Float32Array(C); this.env = new Float64Array(C);
+    this.scratch = new Float32Array(C); this.ring = new Float32Array(MM_CAP);
+    this.validLo = Infinity; this.next = -Infinity; this.procs = null; this.eq = null; this.duck = null; this.lim = null;
+    this.vPos = 0; this.qPos = 0;
+  }
+  newDuck(){ const s = this.st; return new D.DuckNative(this.sr, s.duckAmt, s.duckThr, s.duckAtk, s.duckRel, s.duckLook); }
+  get total(){ return this.len; }
+  length(){ return this.len; }
+  free(){
+    if(this.procs) for(const p of this.procs) if(p) p.free();
+    this.procs = null;
+    if(this.eq) this.eq.free(); this.eq = null;
+    if(this.duck) this.duck.free(); this.duck = null;
+    if(this.lim) this.lim.free(); this.lim = null;
+    this.validLo = Infinity;
+  }
+  /** all state rebuilt from scratch at s */
+  restart(s){
+    this.free();
+    this.procs = this.steps.map((st, k) => this.gk[k] !== this.gk[k] ? mtStreamProc(st, this.sr) : null);
+    if(this.musicOn && this.eqBands) this.eq = new D.FxNative('eq', this.sr, {bands: this.eqBands});
+    if(this.musicOn && this.st.duckOn) this.duck = this.newDuck();
+    if(this.useMaster) this.lim = new D.LimiterNative(this.sr, this.mGain, this.mCeil);
+    this.oqN = 0; this.vPos = s; this.qPos = s;
+    // vb[0, look) = pv[s, s + look); the ducker is fed with them (its output belongs to s − look .. s − 1, dropped)
+    for(let k = 0; k < this.look; k += MM_CH){
+      const m = Math.min(MM_CH, this.look - k);
+      this.voice(this.vb, k, m);
+      if(this.duck) this.duck.gain(this.vb, k, this.dbuf, 0, m);
+    }
+  }
+  /** processed voice pv[vPos, vPos + n) -> out[off..] (n ≤ CH) */
+  voice(out, off, n){
+    const raw = this.raw, env = this.env;
+    readTrack(this.vl, this.h, this.vPos, raw, env, n);
+    for(let i = 0; i < n; i++) out[off + i] = raw[i] * env[i];
+    for(let k = 0; k < this.steps.length; k++){
+      const p = this.procs[k];
+      if(p) p.run(out, off, n);
+      else { const g = this.gk[k]; for(let i = off; i < off + n; i++) out[i] = out[i] * g; }
+    }
+    if(this.vgOn){ const g = this.vg; for(let i = off; i < off + n; i++) out[i] = out[i] * g; }
+    this.vPos += n;
+  }
+  /** mix before Son ses [qPos, qPos + n) -> out[off..] (n ≤ CH) */
+  mix(out, off, n){
+    const needV = this.mode !== MM_MUSIC || !!this.duck;
+    if(needV) this.voice(this.vb, this.look, n);
+    if(this.mode === MM_VOICE) out.set(this.vb.subarray(0, n), off);
+    else {
+      const vIn = (this.mode === MM_MIX && this.vAud) ? this.vb : this.zero;
+      if(!this.musicOn) out.set(vIn.subarray(0, n), off);
+      else {
+        const raw = this.raw, env = this.env, gb = this.gbuf;
+        readTrack(this.ml, this.h, this.qPos, raw, env, n);
+        if(this.duck) this.duck.gain(this.vb, this.look, this.dbuf, 0, n);
+        let bs = raw;
+        if(this.eq){
+          for(let i = 0; i < n; i++) this.tmp[i] = raw[i] * env[i];
+          this.eq.run(this.tmp, 0, n); bs = this.tmp;
+          if(this.duck) gb.set(this.dbuf.subarray(0, n), 0); else gb.fill(1, 0, n);
+        } else if(this.duck){ const d = this.dbuf; for(let i = 0; i < n; i++) gb[i] = d[i] * env[i]; }
+        else for(let i = 0; i < n; i++) gb[i] = env[i];
+        if(this.mode === MM_MUSIC || this.mAud) D.mixBed(vIn, 0, bs, 0, gb, 0, this.gm, out, off, n);
+        else out.set(vIn.subarray(0, n), off);
+      }
+    }
+    if(needV && this.look > 0) this.vb.copyWithin(0, n, n + this.look);
+    this.qPos += n;
+  }
+  /** the next n output samples (n ≤ CH) */
+  produce(out, off, n){
+    if(!this.useMaster){ this.mix(out, off, n); return; }
+    while(this.oqN < n){
+      this.mix(this.pm, 0, MM_CH);
+      const w = this.lim.push(this.pm, MM_CH, this.lo);
+      this.oq.set(this.lo.subarray(0, w), this.oqN); this.oqN += w;
+    }
+    out.set(this.oq.subarray(0, n), off);
+    this.oq.copyWithin(0, n, this.oqN); this.oqN -= n;
+  }
+  reset(j){
+    const s = j - this.warm <= 0 ? 0 : j - this.warm;
+    this.restart(s);
+    for(let p = s; p < j;){ const m = Math.min(MM_CH, j - p); this.produce(this.scratch, 0, m); p += m; }
+    this.next = j; this.validLo = j;
+  }
+  step(m){
+    const j = this.next; this.produce(this.scratch, 0, m);
+    const r = bmIdx(j), first = Math.min(m, MM_CAP - r);
+    this.ring.set(this.scratch.subarray(0, first), r); if(first < m) this.ring.set(this.scratch.subarray(first, m), 0);
+    this.next = j + m;
+  }
+  read(j, out, off, n){
+    if(j < 0){ const z = Math.min(n, -j); out.fill(0, off, off + z); off += z; n -= z; j = 0; }
+    let done = 0;
+    while(done < n){
+      const m = Math.min(n - done, MM_CAP / 2), p = j + done, lo0 = Math.max(this.validLo, this.next - MM_CAP);
+      if(this.validLo === Infinity || p < lo0 || p > this.next + this.warm) this.reset(p);
+      while(this.next < p + m) this.step(Math.min(MM_CH, p + m - this.next));
+      const r = bmIdx(p), first = Math.min(m, MM_CAP - r);
+      out.set(this.ring.subarray(r, r + first), off + done); if(first < m) out.set(this.ring.subarray(0, m - first), off + done + first);
+      done += m;
+    }
+  }
+}
+
+// ---- MtPeaks: drawing data of a track (clips × fades × micro fades × clip gain × track gain; no fx, EQ, ducking)
+const mtTrackGain = (s, voice) => voice ? axExp(s.vGain * LN10_20) : bedGainLin(s.musicBed());
+function mtMinmax(x, i0, i1, lo, hi, res, c){
+  let mn = 1e9, mx = -1e9;
+  for(let p = Math.max(i0, lo), e = Math.min(i1, hi); p < e; p++){ const v = x[p]; if(v < mn) mn = v; if(v > mx) mx = v; }
+  if(mn > mx){ mn = 0; mx = 0; }
+  res[c * 2] = clip16j(Math.fround(mn * 32767)); res[c * 2 + 1] = clip16j(Math.fround(mx * 32767));
+}
+function mtPeaksTrack(s, voice, srcs, snap, sr, start, spp, cols){
+  const res = new Int16Array(Math.max(0, cols) * 2); if(cols <= 0) return res;
+  const ln = voice ? mtVoiceLanes(s.voice, snap, sr) : bedLanes(s.musicBed(), srcs, sr); if(!ln.length) return res;
+  const h = bedMicro(sr), g = mtTrackGain(s, voice), end = ln[ln.length - 1].end;
+  if(spp * cols <= BM_EXACT_MAX){
+    const a = Math.floor(start), len = Math.max(1, Math.min(BM_EXACT_MAX + 2, Math.ceil(cols * spp + start) + 1 - a));
+    const x = new Float32Array(len), raw = new Float32Array(4096), env = new Float64Array(4096);
+    for(let k = 0; k < len; k += 4096){
+      const n = Math.min(4096, len - k), t = a + k;
+      if(t + n <= 0 || t >= end) continue;
+      const t0 = Math.max(0, t), skip = t0 - t;
+      readTrack(ln, h, t0, raw, env, n - skip);
+      for(let i = 0; i < n - skip; i++) x[k + skip + i] = raw[i] * env[i] * g;
+    }
+    for(let c = 0; c < cols; c++){
+      const p0 = Math.floor(c * spp + start); let p1 = Math.floor((c + 1) * spp + start); if(p1 <= p0) p1 = p0 + 1;
+      mtMinmax(x, p0 - a, p1 - a, Math.max(0, -a), Math.min(len, end - a), res, c);
+    }
+    return res;
+  }
+  for(const l of ln){   // approximate: the clip at each column's middle
+    const c0 = Math.max(0, Math.ceil((l.pos - start) / spp - 0.5)), c1 = Math.min(cols, Math.ceil((l.end - start) / spp - 0.5));
+    if(c1 <= c0) continue;
+    const pk = voice ? snap.peaks(l.c.srcStart + (c0 * spp + start - l.pos), spp, c1 - c0) : null;
+    for(let c = c0; c < c1; c++){
+      const r0 = Math.floor(c * spp + start) - l.pos, r1 = Math.floor((c + 1) * spp + start) - l.pos;
+      let lo, hi;
+      if(voice){ lo = Math.fround(pk[(c - c0) * 2] / 32767); hi = Math.fround(pk[(c - c0) * 2 + 1] / 32767); }
+      else { const mm = laneSrcPeak(l, l.c.srcStart + r0, Math.max(1, r1 - r0)); if(!mm) continue; lo = Math.fround(mm[0] / 32767); hi = Math.fround(mm[1] / 32767); }
+      const mid = Math.max(0, Math.min(l.c.len - 1, Math.trunc((r0 + r1) / 2))), f = g * l.env(l.pos + mid, h);
+      res[c * 2] = clip16j(Math.fround(lo * f * 32767)); res[c * 2 + 1] = clip16j(Math.fround(hi * f * 32767));
+    }
+  }
+  return res;
+}
+function mtPeaksClip(s, voice, idx, srcs, snap, sr, from, spp, cols){
+  if(!voice) return bedClipPeaksOf(s.musicBed(), idx, srcs, sr, from, spp, cols);
+  const res = new Int16Array(Math.max(0, cols) * 2); if(cols <= 0) return res;
+  const l = mtVoiceLanes(s.voice, snap, sr)[idx], h = bedMicro(sr), g = mtTrackGain(s, true);
+  if(spp * cols <= BM_EXACT_MAX){
+    const a = Math.floor(from), len = Math.max(1, Math.min(BM_EXACT_MAX + 2, Math.ceil(cols * spp + from) + 1 - a));
+    const x = new Float32Array(len); snap.read(l.c.srcStart + a, x, 0, len);
+    for(let k = 0; k < len; k++){ const r = a + k, e = r >= 0 && r < l.c.len ? l.env(l.pos + r, h) : l.cg; x[k] = x[k] * g * e; }
+    for(let c = 0; c < cols; c++){
+      const p0 = Math.floor(c * spp + from); let p1 = Math.floor((c + 1) * spp + from); if(p1 <= p0) p1 = p0 + 1;
+      mtMinmax(x, p0 - a, p1 - a, 0, len, res, c);
+    }
+    return res;
+  }
+  const pk = snap.peaks(l.c.srcStart + from, spp, cols);
+  for(let c = 0; c < cols; c++){
+    const mid = Math.floor((c + 0.5) * spp + from), f = g * (mid >= 0 && mid < l.c.len ? l.env(l.pos + mid, h) : l.cg);
+    res[c * 2] = clip16j(Math.fround(pk[c * 2] * f)); res[c * 2 + 1] = clip16j(Math.fround(pk[c * 2 + 1] * f));
+  }
+  return res;
+}
+
+// ---- engine side (Engine "0.10.0: Montaj sayfası")
+let mtBoardV = null, mtBoardM = null, mtBoardProject = null, mtBoardSnap = null;
+const mtBoards = p => { const mine = p.id === mtBoardProject; return {voice: mine && mtBoardV ? mtBoardV.span : 0, music: mine && mtBoardM ? mtBoardM.span : 0}; };
+const mtJson = p => p.montage ? p.montage.uiJson(mtBoards(p)) : null;
+function mtDone(p, o){ o = o || {}; o.ok = true; o.mt = mtJson(p); p.saveSoon(); return J(o); }
+const mtPlaying = () => !!player && player.e instanceof MontageMix;
+const mtLockedErr = voice => J({ok:false, locked: voice ? 'voice' : 'music', error: voice ? 'Ses izi kilitli' : 'Müzik izi kilitli'});
+/** voice effect chain: only eq/comp/deess/lufs; the others are dropped */
+function mtFxChain(inp, dropped){
+  const out = [];
+  for(const st of (Array.isArray(inp) ? inp : [])){
+    if(!isObj(st)) continue;
+    const t = jStr(st.t, '');
+    if(!(t === 'eq' || t === 'comp' || t === 'deess' || t === 'lufs')){ dropped.push(t); continue; }
+    const c = deep(st); delete c.meas; c.on = jBool(st.on, true);
+    if(t === 'eq') flatBands(c.bands);
+    if(t === 'lufs') c.target = bclamp(jNum(c.target, -16), -40, -5, -16);
+    out.push(c);
+  }
+  return out;
+}
+/** the voice copy follows the main page's voice now. keep: clips stay; each clip's start is mapped to the same recording
+ *  place in the new voice (else the same time position); cut to fit, < 50 ms dropped. reset: one clip (pos 0, whole). */
+function mtVoiceUpdate(p, m, s, keep){
+  const n = s.copy(); n.snap = p.segs; n.snapKey = segsHash(p.segs); n.snapLen = total(p.segs);
+  const L = n.snapLen, mn = bMinLen(p.sr), out = [];
+  if(!keep){ if(L > 0) out.push(mtVClip(s.voice.length ? s.voice[0].id : m.nextId(), L, 0, 0, L, 0, 0, 0)); }
+  else {
+    const oldE = new Edl(p.sources, s.snap, p.sr), newE = new Edl(p.sources, n.snap, p.sr);
+    let prevEnd = 0;
+    for(let i = 0; i < s.voice.length; i++){
+      const c = s.voice[i];
+      let q = mtMapPos(oldE, newE, c.srcStart); if(q < 0) q = c.srcStart;
+      let len = Math.min(c.len, L - q);
+      const pos = Math.max(c.pos, prevEnd);
+      if(pos > c.pos){ const cut = pos - c.pos; q += cut; len -= cut; }
+      if(i + 1 < s.voice.length) len = Math.min(len, s.voice[i + 1].pos - pos);
+      if(q < 0 || len < mn) continue;
+      out.push(mtVClip(c.id, L, q, pos, len, c.gainDb, c.fadeIn, c.fadeOut)); prevEnd = pos + len;
+    }
+  }
+  n.voice = MtSt.sane(out, true); return n;
+}
+function mtMapPos(o, nw, t){
+  if(!o.s.length || t < 0 || t >= o.total) return -1;
+  const i = o.find(t), sg = o.s[i], sp = sg.start + (t - o.off[i]);
+  for(let k = 0; k < nw.s.length; k++){ const g = nw.s[k]; if(g.src === sg.src && sp >= g.start && sp < g.start + g.len) return nw.off[k] + (sp - g.start); }
+  return -1;
+}
+/** missing measurements (LUFS steps in order, then Son ses) into the cache (Engine.mtMeasureRun) */
+async function mtMeasureRun(p, m, s, pr){
+  const sr = p.sr, snap = m.snapEdl(s), fx = s.fx;
+  const needMaster = s.masterOn && m.gains(s).masterInfo == null, share = needMaster ? 0.3 : 1.0;
+  for(let k = 0; k < fx.length; k++){
+    const st = fx[k]; if(!isObj(st) || !jBool(st.on, true) || st.t !== 'lufs') continue;
+    const key = mtVoiceKey(s, k, sr); if(m.meas.has(key)) continue;
+    busyLabel = 'Ses izi ölçülüyor…';
+    const mm = new MontageMix(s, p.sources, snap, sr, MM_VOICE, k, m.gains(s), false, true);
+    let L; try { L = await D.loudness(mm, 0, Math.max(1, s.voiceEnd()), sr, 1, subP(pr, 0, share)); } finally { mm.free(); }
+    const target = bclamp(jNum(st.target, -16), -40, -5, -16);
+    m.measPut(key, !isFinite(L.integrated) ? {gainDb:0, silent:true} : {from: jround(L.integrated * 100) / 100, gainDb: Math.max(-40, Math.min(40, target - L.integrated))});
+  }
+  if(!s.masterOn) return;
+  const mkey = mtMasterKey(s, sr); if(m.meas.has(mkey)) return;
+  busyLabel = 'Son ses ölçülüyor…';
+  const n = s.len(); let v;
+  if(n <= 0) v = {silent:true, gainDb:0, ceilLin: undb(s.mTp - 0.3)};
+  else {
+    // the whole mix before Son ses (Mute/Solo ignored) once into memory, then measured like the main page LUFS tool
+    const tmp = new FxTmp(0), sink = tmp.sink(), lm = new D.LoudMeter(sr);
+    try {
+      const mm = new MontageMix(s, p.sources, snap, sr, MM_MIX, -1, m.gains(s), false, true), buf = new Float32Array(32768);
+      try {
+        for(let q = 0; q < n;){ const k = Math.min(buf.length, n - q); mm.read(q, buf, 0, k); sink(buf, 0, k); lm.push(buf, 0, k); q += k; await pr(share + (1 - share) * 0.4 * q / n); }
+      } finally { mm.free(); }
+      const L = lm.result(), rd = tmp.reader();
+      if(!isFinite(L.integrated)) v = {silent:true, gainDb:0, ceilLin: undb(s.mTp - 0.3)};
+      else {
+        let gain = s.mLufs - L.integrated, ceilLin = undb(s.mTp - 0.3);
+        const lim = L.truePeak + gain > s.mTp - 0.3;
+        if(lim){
+          const c = {lin: ceilLin};
+          gain = await solveLimitedGain(rd, 0, n, sr, s.mLufs, s.mTp, gain, c, subP(pr, share + (1 - share) * 0.4, share + (1 - share) * 0.9));
+          ceilLin = await tpSafeCeil(rd, 0, n, sr, undb(gain), s.mTp, c.lin, subP(pr, share + (1 - share) * 0.9, 1));
+        }
+        v = {lufs: jround(L.integrated * 100) / 100, tp: jround(L.truePeak * 100) / 100, gainDb: gain, ceilLin, limited: lim};
+      }
+    } finally { tmp.dispose(); }
+  }
+  m.measPut(mkey, v);
+}
+function mtReader(p, mode){ const m = p.montage, s = m.cur; return new MontageMix(s, p.sources, m.snapEdl(s), p.sr, mode, -1, m.gains(s), mode === MM_MIX, false); }
+function mtStartPlay(p, from, to){
+  stopPlay();
+  const r = mtReader(p, MM_MIX); let end = r.len;
+  const a = Math.max(0, Math.trunc(from)); if(to > 0) end = Math.min(end, Math.trunc(to));
+  if(a >= end){ r.free(); return err('Çalınacak ses yok'); }
+  const pl = player = new Player(r, p.sr, a, end, playDone); pl.start();
+  return J({ok:true});
+}
+/** music file -> mono source at the project rate (not yet in the project); WAV read as is + the core's resampler
+ *  (like Android), other formats the browser decoder at the project rate */
+async function decodeMusicFile(p, file, pr){
+  const sr = p.sr, info = await wavProbe(file).catch(() => null);
+  const tmp = new Source(p.nextSrc++);
+  let fileSr;
+  if(info){ fileSr = info.sr; await wavRead(file, info, (x, n) => tmp.append(x, 0, n), f => pr(0.7 * f)); }
+  else {
+    let d; try { d = await decodeFile(file, sr); } catch(e){ throw new Error('Dosya çözülemedi'); }
+    fileSr = d.sr; await pr(0.5);
+    for(let o = 0; o < d.x.length; o += 1 << 18){ tmp.append(d.x, o, Math.min(1 << 18, d.x.length - o)); await pr(0.5 + 0.2 * o / d.x.length); }
+  }
+  tmp.finish();
+  if(tmp.len <= 0) throw new Error('Dosya çözülemedi');
+  let fin = tmp;
+  if(fileSr !== sr){
+    fin = new Source(p.nextSrc++);
+    await D.resampleStream({read: (pos, o, off, n) => tmp.read(pos, o, off, n, 1)}, 0, tmp.len, fileSr, sr, (y, off, k) => fin.append(y, off, k), f => pr(0.7 + 0.3 * f));
+    fin.finish(); tmp.chunks = [];
+  }
+  return fin;
+}
+/** before the picker opens (Engine.mtImportCheck): error JSON or null */
+function mtImportCheck(at){
+  const p = cur; if(!p) return err('Proje açık değil');
+  const m = p.montage; if(!m) return err('Montaj yok');
+  if(busy || rec) return err('Şu an yapılamaz');
+  if(m.cur.mLock) return mtLockedErr(false);
+  if(!Premium.has('altlik')) return Premium.locked('altlik');
+  if(m.cur.music.length > 0 && BedOps.room(MtOps.box(m.cur.music), Math.max(0, at)) < jround(BED_PASTE_MIN_SEC * p.sr)) return err('Burada müzik eklemeye yer yok (en az 0,1 sn boşluk gerekir)');
+  return null;
+}
+/** main page undo steps that changed the voice the montage copied, with the kinds (Engine.warnMatch) */
+function mtWarnMatch(op, want){
+  if(op.kinds != null) return op.kinds.split(',').some(k => want.has(k));
+  const l = op.label || '';
+  if(l === 'EQ') return want.has('eq');
+  if(l.startsWith('Dinamik')) return want.has('comp');
+  if(l.startsWith('Sert S')) return want.has('deess');
+  if(l.startsWith('Ses yüksekliği')) return want.has('lufs');
+  return l.startsWith('Zincir');
+}
+/** kinds of the montage-relevant steps of a chain (eq, comp, deess, lufs), comma separated, or null (Engine.stepKinds) */
+function stepKinds(steps){
+  const k = [];
+  for(const st of (steps || [])){ if(!isObj(st) || st.on === false) continue; const t = st.t; if((t === 'eq' || t === 'comp' || t === 'deess' || t === 'lufs') && !k.includes(t)) k.push(t); }
+  return k.length ? k.join(',') : null;
+}
+/** old main page with music -> montage at load (Project.load); returns true if the project must be saved */
+async function mtAttach(p, m){
+  if(legacyMusic) return false;
+  let doc = null;
+  try { doc = await tx(['kv'], 'readonly', t => rq(t.objectStore('kv').get(mtKv(p.id)))); } catch(e){ doc = null; }
+  let save = false;
+  if(doc) p.montage = Montage.load(p, doc);
+  if(p.montage){ if(p.montage.repair()) save = true; }
+  else if(p.bed){ p.montage = Montage.fromLegacy(p, p.bed); save = true; }   // 0.8.0/0.9.x project with music: music moves to the montage
+  if(p.montage){
+    // the main page has no music; old history steps keep their labels but no longer carry music (Project.stripMusic)
+    if(p.bed || p.firstBed || p.undo.some(u => u.bed) || p.redo.some(u => u.bed)) save = true;
+    p.stripMusic();
+  }
+  return save;
 }
 
 // =====================================================================================
@@ -1121,18 +1924,19 @@ class Player {
   position(){ return this.rel() + this.base; }
   stop(){ this.stopped = true; clearInterval(this.iv); for(const x of this.nodes){ try { x.s.stop(); } catch(e){} } this.nodes = []; }
 }
-function stopPlay(){ const p = player; player = null; if(p){ p.stop(); if(p.e instanceof BedMix) p.e.free(); } }
+const mixReader = e => e instanceof BedMix || e instanceof MontageMix;
+function stopPlay(){ const p = player; player = null; if(p){ p.stop(); if(mixReader(p.e)) p.e.free(); } }
 function setBedListen(on){
   const p = cur; if(!p) return;
   if(p.bedListen !== on){ p.bedListen = on; p.saveSoon(); }
   const pl = player;
   if(pl && pl.e instanceof BedMix && pl.e.listen !== on){ pl.e.listen = on; replayFromHere(); }
 }
-function playDone(who){ if(player === who){ player = null; if(who.e instanceof BedMix) who.e.free(); emit('play', {end:true}); } }
+function playDone(who){ if(player === who){ player = null; if(mixReader(who.e)) who.e.free(); emit('play', {end:true}); } }
 /** the bed was switched on/off while playing: the player schedules ~1 s ahead, so restart it where it is now
  *  (Android's player reads the flag sample by sample) */
 function replayFromHere(){
-  const pl = player; if(!pl || !(pl.e instanceof BedMix) || pl.stopped) return;
+  const pl = player; if(!pl || !mixReader(pl.e) || pl.stopped) return;
   const at = Math.max(pl.a, Math.floor(pl.rel())); if(at >= pl.b) return;
   pl.stop(); const np = player = new Player(pl.e, pl.sr, at, pl.b, playDone, pl.base); np.start();
 }
@@ -1419,7 +2223,7 @@ window.addEventListener('pagehide', () => { if(cur) cur.save(); });
 class Cancelled extends Error {}
 const prog = async (f) => { progress = Math.max(0, Math.min(1, f)); if(cancel) throw new Cancelled(); await sleep0(); };
 function guard(){ if(!cur) return 'Proje açık değil'; if(rec) return 'Kayıt sürerken düzenleme yapılamaz'; if(busy) return 'Bir işlem sürüyor'; if(!cur.loaded || cur.loading || cur.needsLoad()) return 'Proje yükleniyor'; return null; }
-function startJob(op, label, fn, noProject){
+function startJob(op, label, fn, noProject, after){
   if(!noProject){ const g = guard(); if(g) return err(g); }
   stopPlay();
   busy = true; cancel = false; progress = 0; busyLabel = label;
@@ -1430,6 +2234,7 @@ function startJob(op, label, fn, noProject){
     finally { busy = false; }
     try { ev.state = JSON.parse(state()); } catch(e){}
     emit('job', ev);
+    if(after) try { after(ev); } catch(e){ console.error(e); }
   })();
   return J({ok:true, busy:true});
 }
@@ -1461,12 +2266,15 @@ async function frameEnergy(e, a, nf, H, withProg){
   }
   return out;
 }
+/** 0.10.0: kinds of the running processing job for its history step (Engine.procKinds; AX.mtWarn) */
+let procKinds = null;
 async function replaceProcessed(label, a, b, ctxLen, body){
   const p = cur, e = p.edl(), A = a - ctxLen, B = b + ctxLen, out = p.newSource();
   try { await body(e, A, B, out); out.finish(); }
   catch(x){ p.sources.delete(out.id); throw x; }
   p.remapCues(a, b, A, out.id);
-  p.commit(label, p.replaced(a, b, [seg(out.id, a - A, b - a, 1)]));
+  const kinds = procKinds; procKinds = null;
+  p.commit(label, p.replaced(a, b, [seg(out.id, a - A, b - a, 1)]), kinds);
   p.saveSoon();
 }
 async function copyRange(e, a, b, out){ const buf = new Float32Array(1 << 15); for(let p = a; p < b;){ const c = Math.min(buf.length, b - p); e.read(p, buf, 0, c); out.append(buf, 0, c); p += c; } }
@@ -1701,15 +2509,16 @@ function fxJob(op, busyLbl, label, a, b, steps){
   if(!cur) return err('Proje açık değil');
   const r = fullIfEmpty(a, b); if(r[1] <= r[0]) return err('İşlenecek ses yok');
   if(fxUsesDeclip(steps) && !D.hasDeclip()) return err(DECLIP_MISSING);
-  const sr = cur.sr;
+  const sr = cur.sr, kinds = stepKinds(steps);
   return startJob(op, busyLbl, async () => {
     let info = null;
-    await replaceProcessed(label, r[0], r[1], Math.floor(sr / 20), async (e, A, B, out) => {
+    procKinds = kinds;
+    try { await replaceProcessed(label, r[0], r[1], Math.floor(sr / 20), async (e, A, B, out) => {
       const pre = warmup(sr), fx = new Fx(sr, r[0], r[1], A - pre, B, false);
       let skip = pre;
       await fx.run(steps, e, (f, o, n) => { const k = Math.min(n, skip); skip -= k; if(n > k) out.append(f, o + k, n - k); }, fxTick);
       info = fx.info;
-    });
+    }); } finally { procKinds = null; }
     return info;
   });
 }
@@ -1758,12 +2567,16 @@ function state(){
   const p = cur; if(!p) return J({open:false});
   return J({ok:true, open:true, id:p.id, name:p.name, sr:p.sr, bps:4, len:p.length(), canUndo:p.undo.length > 0, canRedo:p.redo.length > 0,
     undoLabel:p.undoLabel(), redoLabel:p.redoLabel(), clip: clip && clipProject === p.id ? clipLen : 0, noise:!!p.noise, noiseSrc: p.noise ? (p.noiseA < 0 ? 'room' : 'sel') : '',
-    noiseA:p.noiseA, noiseB:p.noiseB, segs:p.segs.length, roomDb: p.roomDb != null ? p.roomDb : -999, bed: bedOut(p.bed, p.bedListen),
-    mixLen: p.mixLen(), bedClip: bedBoard && bedBoardProject === p.id ? bedBoard.span : 0});
+    noiseA:p.noiseA, noiseB:p.noiseB, segs:p.segs.length, roomDb: p.roomDb != null ? p.roomDb : -999,
+    // 0.10.0: the main page is voice only; music lives in the montage (state().montage: null | {stale})
+    bed: legacyMusic ? bedOut(p.bed, p.bedListen) : null, mixLen: legacyMusic ? p.mixLen() : p.length(),
+    bedClip: legacyMusic && bedBoard && bedBoardProject === p.id ? bedBoard.span : 0,
+    montage: p.montage ? {stale: p.montage.stale()} : null});
 }
+const closingSaves = new Map();   // id -> last save of a closed project (a quick reopen waits for it: montage kv)
 function closeProject(){
   stopPlay();
-  if(cur){ const p = cur; p.save(); }
+  if(cur){ const p = cur, sv = p.save(); closingSaves.set(p.id, sv); sv.finally(() => { if(closingSaves.get(p.id) === sv) closingSaves.delete(p.id); }); }
   cur = null; clip = null;
 }
 
@@ -1839,6 +2652,23 @@ async function m4a(x, sr, kbps){
   await enc.flush(); if(failure) throw failure;
   muxer.finalize();
   return new Blob([muxer.target.buffer], {type:'audio/mp4'});
+}
+/** reader [a, b) -> lastExport (WAV streamed; MP3/M4A rendered); returns {name, bytes, mime} */
+async function exportReader(er, a, b, sr, outSr, fmt, kbps, name){
+  const f32 = fmt === 'wav32' || fmt === 'wav32f';
+  if(/^wav/.test(fmt)){
+    const blob = await wavStream(er, a, b, sr, outSr, f32 ? 32 : fmt === 'wav24' ? 24 : 16);
+    lastExport = {blob, name: name + '.wav', mime: blob.type};
+    return {name: lastExport.name, bytes: blob.size, mime: blob.type};
+  }
+  let x = await renderRange(er, a, b);
+  x = await resample(x, sr, outSr); await prog(0.4);
+  let blob, ext;
+  if(fmt === 'mp3'){ blob = await mp3(x, outSr, kbps || 192); ext = 'mp3'; }
+  else if(fmt === 'm4a'){ blob = await m4a(x, outSr, Math.min(256, kbps || 192)); ext = 'm4a'; }
+  else { blob = wav(x, outSr, fmt === 'wav24' ? 24 : 16); ext = 'wav'; }
+  lastExport = {blob, name: name + '.' + ext, mime: blob.type};
+  return {name: lastExport.name, bytes: blob.size, mime: blob.type};
 }
 const safeName = s => (String(s || 'Auxera').replace(/[\\/:*?"<>|]+/g, '-').trim() || 'Auxera').slice(0, 80);
 
@@ -1929,7 +2759,7 @@ const AX = window.AX = {
     saveSettings(); } catch(e){} },
   resetSettings: () => { const intro = !!settings.introDone; settings = Object.assign({}, DEF, {introDone:intro}); saveSettings(); return J(settings); },
   busy: () => busy,
-  version: () => "web 0.9.0",
+  version: () => "web 0.10.0",
   hasMic: () => MIC.granted,
   askMic: () => {
     ctx();
@@ -1970,7 +2800,7 @@ const AX = window.AX = {
   remove: id => {
     if(cur && cur.id === id){ stopPlay(); clearTimeout(cur.saveT); cur.deleted = true; cur = null; }
     const m = metas.get(id); metas.delete(id);
-    tx(['proj', 'chunk'], 'readwrite', t => { t.objectStore('proj').delete(id); t.objectStore('chunk').delete(crange(id)); })
+    tx(['proj', 'chunk', 'kv'], 'readwrite', t => { t.objectStore('proj').delete(id); t.objectStore('chunk').delete(crange(id)); t.objectStore('kv').delete(mtKv(id)); })
       .then(() => m && m.store === 'opfs' ? OPFS.remove(id) : null).catch(e => console.error(e)).then(refreshStorage);
     return J({ok:true});
   },
@@ -1982,7 +2812,8 @@ const AX = window.AX = {
     metas.set(nid, nm);
     const job = save.then(async () => {
       await storeOf(m).copy(id, nid);
-      await tx(['proj'], 'readwrite', t => { t.objectStore('proj').put(nm, nid); });
+      const md = await tx(['kv'], 'readonly', t => rq(t.objectStore('kv').get(mtKv(id)))).catch(() => null);
+      await tx(['proj', 'kv'], 'readwrite', t => { if(md) t.objectStore('kv').put(md, mtKv(nid)); t.objectStore('proj').put(nm, nid); });
     }).finally(() => pendingCopy.delete(nid));
     pendingCopy.set(nid, job);
     return J({ok:true});
@@ -2039,9 +2870,9 @@ const AX = window.AX = {
     const p = cur; if(!p || rec) return err('Şu an çalınamaz');
     if(!p.loaded || p.loading || p.needsLoad()){ kickResident(); return err('Ses yükleniyor, birazdan tekrar deneyin'); }
     // 0.9.0: with music (and listening on) playback runs to the mix end (music may go on after the voice)
-    const len = p.bed && p.bedListen ? p.mixLen() : p.length(), a = Math.max(0, Math.floor(from)), b = to <= 0 ? len : Math.min(len, Math.floor(to));
+    const lm = legacyMusic && p.bed, len = lm && p.bedListen ? p.mixLen() : p.length(), a = Math.max(0, Math.floor(from)), b = to <= 0 ? len : Math.min(len, Math.floor(to));
     if(a >= b) return err('Çalınacak ses yok');
-    const pl = player = new Player(playReader(p), p.sr, a, b, playDone);   // with music, the mix
+    const pl = player = new Player(lm ? playReader(p) : p.edl(), p.sr, a, b, playDone);   // 0.10.0: voice only (legacy test mode: the 0.9.x mix)
     pl.start();
     return J({ok:true});
   },
@@ -2050,7 +2881,7 @@ const AX = window.AX = {
   level: () => {
     if(rec) return rec.level + ',' + rec.rms;
     if(!player || !cur) return '';
-    const v = levelAt(player.e instanceof BedMix ? histReader(player) : player.e, player.rel()); return v[0] + ',' + v[1];
+    const v = levelAt(mixReader(player.e) ? histReader(player) : player.e, player.rel()); return v[0] + ',' + v[1];
   },
   // ---- recording ----
   recPrepare: a => recStartImpl('insert', a, a, true),
@@ -2368,6 +3199,7 @@ const AX = window.AX = {
   /** no argument / no "at": the picked file replaces the track (like 0.8.0). '{"at":T}': the file becomes a new clip at T
    *  (with no music yet: the first-import rule); no room there -> {ok:false} before the picker opens */
   bedImport: json => {
+    if(!legacyMusic) return err(MT_LOCKED_MSG);
     let j = null;
     if(json != null && json !== ''){ try { j = JSON.parse(json); } catch(e){ j = null; } }
     const withAt = isObj(j) && 'at' in j;
@@ -2386,6 +3218,7 @@ const AX = window.AX = {
    *  the browser decoder at the project rate), stored as a project source; one history step. at == null: the track is
    *  replaced ("Müzik eklendi"); else a new clip at `at` ("Müzik parçası eklendi"; no music yet: first-import rule) */
   bedImportBlob: (file, at) => {
+    if(!legacyMusic) return err(MT_LOCKED_MSG);
     if(!Premium.has('altlik')) return Premium.locked('altlik');
     if(!cur) return err('Proje açık değil');
     if(!file) return err('Dosya yok');
@@ -2429,6 +3262,7 @@ const AX = window.AX = {
   /** track-level settings (gainDb, duck); one history step "Müzik izi ayarı" only if a value really changed; "listen"
    *  stays out of history; clip fields (offset, loop, fades) are ignored -> bedOp clip/move */
   bedSet: json => {
+    if(!legacyMusic) return err(MT_LOCKED_MSG);
     const g = guard(); if(g) return err(g);
     const p = cur; if(!p.bed) return err('Müzik yok');
     if(!Premium.has('altlik')) return Premium.locked('altlik');
@@ -2440,6 +3274,7 @@ const AX = window.AX = {
     return done({bed: bedOut(p.bed, p.bedListen)});
   },
   bedRemove: () => {
+    if(!legacyMusic) return err(MT_LOCKED_MSG);
     const g = guard(); if(g) return err(g);
     const p = cur; if(!p.bed) return err('Müzik yok');
     stopPlay(); p.commitBed('Müzik izi kaldırıldı', null);
@@ -2448,6 +3283,7 @@ const AX = window.AX = {
   /** 0.9.0 clip operations (split/delete/copy/paste/move/trim/clip), Engine.bedOp: every change is one history step;
    *  the same result -> "changed": false and no step. Reply: state() + {ok, op, changed, ids, bed, ...} */
   bedOp: json => {
+    if(!legacyMusic) return err(MT_LOCKED_MSG);
     const g = guard(); if(g) return err(g);
     const p = cur;
     let j; try { j = JSON.parse(json == null || json === '' ? '{}' : json); } catch(e){ j = null; }
@@ -2482,18 +3318,225 @@ const AX = window.AX = {
     else r.changed = false;
     return done(Object.assign(r.extra, {op, changed: r.changed, ids: r.ids, bed: bedOut(p.bed, p.bedListen)}));
   },
-  bedGet: () => cur ? J({bed: bedOut(cur.bed, cur.bedListen), ok:true}) : err('Proje açık değil'),
-  bedListen: on => { if(!cur) return err('Proje açık değil'); setBedListen(!!on); return J({ok:true, listen: !!on}); },
+  bedGet: () => cur ? J({bed: legacyMusic ? bedOut(cur.bed, cur.bedListen) : null, ok:true}) : err('Proje açık değil'),
+  bedListen: on => { if(!legacyMusic) return err(MT_LOCKED_MSG); if(!cur) return err('Proje açık değil'); setBedListen(!!on); return J({ok:true, listen: !!on}); },
   /** heard track sum (clip gain, fades, micro fades, track gain, ducking; no voice), AX.peaks format; 0 outside [0, mixLen) */
   bedPeaks: (start, spp, cols) => {
-    const p = cur; if(!p || cols <= 0 || !p.bed) return '';
+    const p = cur; if(!p || cols <= 0 || !p.bed || !legacyMusic) return '';
     return b64i16(bedPeaksOf(p.edl(), p.bed, p.sources, p.sr, start, Math.max(0.001, spp), Math.min(cols, 8192), p.mixLen()));
   },
   /** one clip's content (no ducking) from `from` samples after the clip start; "" if there is no such clip */
   bedClipPeaks: (clipId, from, spp, cols) => {
-    const p = cur; if(!p || cols <= 0) return '';
+    const p = cur; if(!p || cols <= 0 || !legacyMusic) return '';
     const i = p.bed ? bedIndexOf(p.bed, clipId) : -1; if(i < 0) return '';
     return b64i16(bedClipPeaksOf(p.bed, i, p.sources, p.sr, from, Math.max(0.001, spp), Math.min(cols, 8192)));
+  },
+  // ---- 0.10.0: Montaj sayfası (docs/KOPRU-YENI.md "0.10.0") ----
+  mtOpen: () => {
+    const p = cur; if(!p) return err('Proje açık değil');
+    if(rec) return err('Kayıt sürerken açılamaz');
+    if(!p.loaded || p.loading) return err('Proje yükleniyor');
+    let created = false;
+    if(!p.montage){
+      if(p.length() <= 0) return err('Önce ses kaydedin');
+      stopPlay(); p.montage = Montage.create(p); created = true; p.saveSoon();
+    }
+    const r = mtDone(p, {created}); kickResident(); return r;
+  },
+  mtState: () => { const p = cur; if(!p) return err('Proje açık değil'); return J({ok:true, mt: mtJson(p)}); },
+  mtClose: () => { if(mtPlaying()) stopPlay(); const p = cur; if(p && p.montage) p.saveSoon(); return J({ok:true}); },
+  /** one montage history step per change (the same result: "changed": false, no step) */
+  mtOp: json => {
+    const g = guard(); if(g) return err(g);
+    const p = cur, m = p.montage; if(!m) return err('Montaj yok');
+    const j = parseJ(json), op = jStr(j.op, ''), track = jStr(j.track, '');
+    let voice = track !== 'music';
+    const needTrack = ['split', 'delete', 'copy', 'paste', 'move', 'trim', 'clip', 'track', 'fx'].includes(op);
+    if(needTrack && track !== 'voice' && track !== 'music') return err('İz belirtilmedi (voice ya da music)');
+    if(op === 'sentences' || op === 'voiceUpdate') voice = true; else if(op === 'duck') voice = false;
+    const sr = p.sr, s = m.cur, cs = voice ? s.voice : s.music, lockedTrack = voice ? s.vLock : s.mLock, gen = () => m.nextId();
+    let n = s.copy(), r = null, label, liveOnly = false;
+    const extra = {}, hasRange = 'a' in j && 'b' in j;
+    let a = jround(jNum(j.a, 0)), b = jround(jNum(j.b, 0)); if(hasRange && b < a){ const t = a; a = b; b = t; }
+    const kind = voice ? 'Ses' : 'Müzik', rangeOp = hasRange && !('clips' in j) && !('clip' in j);
+    try {
+      if(lockedTrack && op !== 'copy' && op !== 'track' && op !== 'master') return mtLockedErr(voice);
+      switch(op){
+        case 'split': r = MtOps.split(cs, MtOps.ids(j), jround(jNum(j.at, -1)), sr, gen, voice); label = kind + ' böl'; break;
+        case 'delete': r = rangeOp ? MtOps.deleteRange(cs, a, b, sr, gen, voice) : MtOps.deleteClips(cs, MtOps.ids(j), voice); label = kind + ' sil'; break;
+        case 'copy': {
+          const bd = rangeOp ? MtOps.copyRange(cs, a, b, sr, voice) : MtOps.copyClips(cs, MtOps.ids(j), voice);
+          if(p.id !== mtBoardProject){ mtBoardV = null; mtBoardM = null; }
+          mtBoardProject = p.id;
+          if(voice){ mtBoardV = bd; mtBoardSnap = s.snapKey; } else mtBoardM = bd;
+          return mtDone(p, {op: 'copy', changed: false, n: bd.clips.length, span: bd.span, ids: []});
+        }
+        case 'paste': {
+          const bd = p.id === mtBoardProject ? (voice ? mtBoardV : mtBoardM) : null;
+          if(bd && voice && s.snapKey !== mtBoardSnap) throw bErr('Panodaki ses artık yok (ses güncellendi)');
+          if(bd && !voice) for(const c of bd.clips) if(!p.sources.get(c.src)) throw bErr('Panodaki müziğin dosyası artık yok');
+          r = MtOps.paste(cs, bd, jround(jNum(j.at, 0)), sr, gen, voice); label = kind + ' yapıştır'; break;
+        }
+        case 'move': {
+          const ids = MtOps.ids(j); let d;
+          if('delta' in j) d = jround(jNum(j.delta, 0));
+          else {
+            const ix = ids.length === 1 ? MtOps.index(cs, ids[0]) : -1;
+            if(ix < 0) throw bErr(voice ? 'Ses parçası bulunamadı' : 'Müzik parçası bulunamadı');
+            d = jround(jNum(j.pos, cs[ix].pos)) - cs[ix].pos;
+          }
+          r = MtOps.move(cs, ids, d, voice); label = kind + ' taşı'; break;
+        }
+        case 'trim': r = MtOps.trim(cs, jInt(j.clip, 0), jStr(j.edge, ''), jround(jNum(j.to, 0)), sr, voice); label = kind + ' kırp'; break;
+        case 'clip': r = MtOps.clipSet(cs, MtOps.ids(j), j, sr, voice); label = kind + ' parça ayarı'; break;
+        case 'sentences':
+          r = MtOps.sentences(cs, MtOps.ids(j), m.snapEdl(s), jNum(j.threshDb, NaN), jNum(j.minSilMs, 350), sr, gen); label = 'Cümlelere ayır'; break;
+        case 'track': {
+          const lk = jBool(j.lock, lockedTrack), mu = jBool(j.mute, voice ? s.vMute : s.mMute), so = jBool(j.solo, voice ? s.vSolo : s.mSolo);
+          const g0 = voice ? s.vGain : s.mGain;
+          const gv = 'gainDb' in j ? (voice ? bclamp(jNum(j.gainDb, NaN), MT_VGAIN_MIN, MT_VGAIN_MAX, 0) : bclamp(jNum(j.gainDb, NaN), BED_GAIN_MIN, BED_GAIN_MAX, BED_GAIN_DEF)) : g0;
+          if(lockedTrack && gv !== g0) return mtLockedErr(voice);
+          if(voice){ n.vLock = lk; n.vMute = mu; n.vSolo = so; n.vGain = gv; } else { n.mLock = lk; n.mMute = mu; n.mSolo = so; n.mGain = gv; }
+          liveOnly = gv === g0 && lk === lockedTrack; label = kind + ' izi ayarı'; break;
+        }
+        case 'fx':
+          if(voice){ const dropped = []; n.fx = mtFxChain(j.fx, dropped); if(dropped.length) extra.dropped = dropped; label = 'Ses efektleri'; }
+          else {
+            const e = isObj(j.eq) ? j.eq : null; if(!e) throw bErr('EQ ayarı yok');
+            const bd = Array.isArray(e.bands) ? deep(e.bands) : [];
+            if(bd.length) flatBands(bd);
+            n.eq = {on: jBool(e.on, bd.length > 0), bands: bd}; label = 'Müzik EQ';
+          }
+          break;
+        case 'duck': n.setDuck(isObj(j.duck) ? j.duck : j); label = 'Otomatik kısma'; break;
+        case 'master':
+          n.masterOn = jBool(j.on, s.masterOn); n.mLufs = bclamp(jNum(j.lufs, s.mLufs), -40, -5, -16); n.mTp = bclamp(jNum(j.tp, s.mTp), -9, 0, -1);
+          label = 'Son ses'; break;
+        case 'voiceUpdate': {
+          let mode = jStr(j.mode, 'auto');
+          if(!m.stale()) return mtDone(p, {op, changed: false, ids: []});
+          if(mode === 'auto'){
+            if(!s.untouched() && s.voice.length > 0) return J({ok:false, ask:true, error:'Ses izi düzenlenmiş'});
+            mode = 'reset';
+          }
+          n = mtVoiceUpdate(p, m, s, mode === 'keep'); label = 'Ses güncellendi'; break;
+        }
+        default: return err('Bilinmeyen montaj işlemi');
+      }
+    } catch(e){ if(e instanceof BedErr) return err(e.message); return err((e && e.message) || String(e)); }
+    if(r){ if(voice) n.voice = r.cs; else n.music = r.cs; }
+    const changed = (!r || r.changed) && m.commit(label, n);
+    if(changed){
+      if(liveOnly && mtPlaying()){
+        // Mute / Solo while playing: live (the web player schedules ~1 s ahead, so it restarts where it is now)
+        const mm = player.e; mm.vAud = n.voiceAudible(); mm.mAud = n.musicAudible(); mm.validLo = Infinity; replayFromHere();
+      } else if(player) stopPlay();
+    }
+    const o = Object.assign(r ? r.extra : {}, extra, {op, changed, ids: r ? r.ids : []});
+    if(changed) o.label = label;
+    const res = mtDone(p, o); kickResident(); return res;
+  },
+  mtUndo: () => AX._mtHist(true),
+  mtRedo: () => AX._mtHist(false),
+  _mtHist: undo => {
+    const g = guard(); if(g) return err(g);
+    const p = cur, m = p.montage; if(!m) return err('Montaj yok');
+    const l = undo ? m.undoStep() : m.redoStep();
+    if(l == null) return err(undo ? 'Geri alınacak işlem yok' : 'Yinelenecek işlem yok');
+    stopPlay();
+    const r = mtDone(p, {label: l}); kickResident(); return r;
+  },
+  /** opens the file picker (inside the click); the job "mtImport" follows */
+  mtImport: json => {
+    const j = parseJ(json), at = Math.max(0, jround(jNum(j.at, 0)));
+    const pre = mtImportCheck(at); if(pre) return pre;
+    filePicker('audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg,.opus,.aif,.aiff,.caf', file => AX.mtImportBlob(file, at),
+      () => emit('job', {op:'mtImport', ok:false, cancelled:true}));
+    return J({ok:true});
+  },
+  /** web: a File (picker or drag and drop on the montage page) -> new music clip at `at` ("Müzik eklendi") */
+  mtImportBlob: (file, at) => {
+    if(!file) return err('Dosya yok');
+    at = Math.max(0, jround(+at || 0));
+    const pre = mtImportCheck(at); if(pre) return pre;
+    setTimeout(() => emit('busy', {}), 0);
+    const p = cur;
+    return startJob('mtImport', 'Müzik içe aktarılıyor', async () => {
+      await prog(0.01);
+      const fin = await decodeMusicFile(p, file, prog);
+      if(cur !== p || !p.montage) throw new Error('Proje kapandı');
+      const m = p.montage, s = m.cur;
+      let r; try { r = MtOps.add(s.music, fin.id, file.name || 'Müzik', fin.len, at, s.voiceEnd(), p.sr, () => m.nextId()); } catch(e){ throw new Error(e.message); }
+      const n = s.copy(); n.music = r.cs;
+      p.sources.set(fin.id, fin);
+      m.commit('Müzik eklendi', n); p.saveSoon(); refreshStorage();
+      const o = {ids: r.ids}; if('shrunk' in r.extra) o.shrunk = r.extra.shrunk;
+      o.mt = mtJson(p); return o;
+    });
+  },
+  mtImportDrop: file => AX.mtImportBlob(file, 0),
+  /** to <= 0: up to mt.len. Measurements missing: {busy, measuring} (job "mtMeasure"), then playback starts by itself */
+  mtPlay: (from, to) => {
+    stopPlay();
+    const p = cur; if(!p || !p.montage || rec) return err('Şu an çalınamaz');
+    if(!p.loaded || p.loading || p.needsLoad()){ kickResident(); return err('Ses yükleniyor, birazdan tekrar deneyin'); }
+    const m = p.montage;
+    if(m.gains(m.cur).ok) return mtStartPlay(p, from, to);
+    const s = m.cur;
+    const r = startJob('mtMeasure', 'Son ses ölçülüyor…', async () => { await mtMeasureRun(p, m, s, fxTick); p.saveSoon(); return {mt: mtJson(p)}; }, false,
+      ev => { if(ev.ok && cur === p && p.montage === m && m.cur === s && m.gains(s).ok) mtStartPlay(p, from, to); });
+    const o = JSON.parse(r); if(o.ok) o.measuring = true; return J(o);
+  },
+  mtMeasure: () => {
+    const p = cur; if(!p || !p.montage) return err('Montaj yok');
+    const m = p.montage, s = m.cur;
+    return startJob('mtMeasure', 'Son ses ölçülüyor…', async () => { await mtMeasureRun(p, m, s, fxTick); p.saveSoon(); return {mt: mtJson(p)}; });
+  },
+  mtPeaks: (track, start, spp, cols) => {
+    const p = cur, m = p && p.montage; if(!m || cols <= 0) return '';
+    const s = m.cur;
+    return b64i16(mtPeaksTrack(s, track !== 'music', p.sources, m.snapEdl(s), p.sr, start, Math.max(0.001, spp), Math.min(cols, 8192)));
+  },
+  mtClipPeaks: (track, clipId, from, spp, cols) => {
+    const p = cur, m = p && p.montage; if(!m || cols <= 0) return '';
+    const s = m.cur, voice = track !== 'music', i = MtOps.index(voice ? s.voice : s.music, clipId); if(i < 0) return '';
+    return b64i16(mtPeaksClip(s, voice, i, p.sources, m.snapEdl(s), p.sr, from, Math.max(0.001, spp), Math.min(cols, 8192)));
+  },
+  /** what: mix (as heard: Mute/Solo + Son ses) | voice | music (the track in the mix, before Son ses); same length */
+  mtExport: json => {
+    const p = cur; if(!p || !p.montage) return err('Montaj yok');
+    const j = parseJ(json), fmt = jStr(j.fmt, 'wav16'), f32 = fmt === 'wav32' || fmt === 'wav32f';
+    if(f32 && !Premium.has('wav32')) return Premium.locked('wav32');
+    const what = jStr(j.what, 'mix'), mode = what === 'voice' ? MM_VOICE : what === 'music' ? MM_MUSIC : MM_MIX;
+    const m = p.montage, s = m.cur, n = s.len();
+    const ja = jNum(j.a, 0), jb = jNum(j.b, 0);
+    let a = Math.max(0, Math.min(n, Math.trunc(Math.min(ja, jb)))), b = Math.max(0, Math.min(n, Math.trunc(Math.max(ja, jb))));
+    if(b <= a){ a = 0; b = n; }
+    if(b <= a) return err('Dışa aktarılacak ses yok');
+    return startJob('mtExport', 'Dışa aktarılıyor', async () => {
+      const measured = m.gains(s).ok;
+      if(!measured){ await mtMeasureRun(p, m, s, subP(fxTick, 0, 0.5)); p.saveSoon(); busyLabel = 'Dışa aktarılıyor'; }
+      const name = safeName(jStr(j.name, p.name + (mode === MM_VOICE ? ' ses' : mode === MM_MUSIC ? ' muzik' : ' montaj')));
+      const outSr = jInt(j.outSr, jInt(j.sr, 0)) > 0 ? jInt(j.outSr, jInt(j.sr, 0)) : p.sr;
+      const r = new MontageMix(s, p.sources, m.snapEdl(s), p.sr, mode, -1, m.gains(s), mode === MM_MIX, false);
+      try {
+        const o = await exportReader(r, a, b, p.sr, outSr, fmt, jInt(j.kbps, 192), name);
+        o.what = what; return o;
+      } finally { r.free(); }
+    });
+  },
+  mtWarn: t => {
+    const p = cur, m = p && p.montage; if(!m) return J({applied:false, label:''});
+    const want = new Set(t === 'chain' ? ['eq', 'comp', 'deess', 'lufs'] : [t]);
+    const states = [], ops = [];
+    for(const u of p.undo){ states.push(u.segs); ops.push(u); }
+    states.push(p.segs);
+    for(let k = p.redo.length - 1; k >= 0; k--){ states.push(p.redo[k].segs); ops.push(p.redo[k]); }
+    const key = m.cur.snapKey; let idx = -1;
+    for(let k = states.length - 1; k >= 0; k--) if(segsHash(states[k]) === key){ idx = k; break; }
+    if(idx < 0) idx = p.undo.length;
+    for(let k = Math.min(idx, ops.length) - 1; k >= 0; k--) if(mtWarnMatch(ops[k], want)) return J({applied:true, label: ops[k].label});
+    return J({applied:false, label:''});
   },
   // ---- 0.8.0: premium layer (off on the web; ?premiumtest=1 = developer test toggle) ----
   premium: () => J(Premium.state()),
@@ -2565,9 +3608,10 @@ const AX = window.AX = {
       const gainDb = gd, g = undb(gainDb);
       const label = ('Ses yüksekliği ' + target.toFixed(1) + ' LUFS').replace('.', ',');
       if(Math.abs(gainDb) < 0.05 && !limit) return {from:U.integrated, to:U.integrated, gainDb:0, limited:false, tp:U.truePeak, unchanged:true};
-      if(!limit){ cur.commit(label, cur.withRegions([r], g)); cur.saveSoon(); }
+      if(!limit){ cur.commit(label, cur.withRegions([r], g), 'lufs'); cur.saveSoon(); }
       else {
         const cUse = await tpSafeCeil(cur.edl(), r[0], r[1], sr, g, ceilDb, ceil, f => prog(0.78 + 0.02 * f));
+        procKinds = 'lufs';
         await replaceProcessed(label, r[0], r[1], 0, async (e, A, B, out) => { await D.gainLimit(e, A, B, sr, g, cUse, (bb, o, n) => out.append(bb, o, n), f => prog(0.8 + 0.15 * f)); });
       }
       const V = await D.loudness(cur.edl(), r[0], r[1], sr, 1, f => prog(0.9 + 0.1 * f));
@@ -2607,28 +3651,13 @@ const AX = window.AX = {
     const f32 = o.fmt === 'wav32' || o.fmt === 'wav32f';   // "wav32" (Android name) = "wav32f": 32-bit float, never clipped
     if(f32 && !Premium.has('wav32')) return Premium.locked('wav32');
     // 0.9.0: with music the range goes up to the mix length (music may go on after the voice)
-    const withBed = !!cur.bed && jBool(o.bed, true);
+    const withBed = legacyMusic && !!cur.bed && jBool(o.bed, true);   // 0.10.0: "bed" ignored, the main page is voice only
     const r = withBed ? mixRange(+o.a || 0, +o.b || 0) : fullIfEmpty(o.a || 0, o.b || 0); if(r[1] <= r[0]) return err('Dışa aktarılacak ses yok');
     return startJob('export', 'Dışa aktarılıyor', async () => {
       const fmt = o.fmt || 'wav16', name = safeName(o.name || cur.name), outSr = +o.outSr > 0 ? +o.outSr : cur.sr;
-      // with music the mix is exported ("bed": false = voice only); independent of the listen switch
       const ep = cur, eb = ep.bed, ebm = eb && withBed ? new BedMix(ep.edl(), 0, eb, ep.sources, ep.sr, false) : null;
-      const er = ebm || ep.edl();
-      try {
-      if(/^wav/.test(fmt)){
-        const blob = await wavStream(er, r[0], r[1], cur.sr, outSr, f32 ? 32 : fmt === 'wav24' ? 24 : 16);
-        lastExport = {blob, name: name + '.wav', mime: blob.type};
-        return {name: lastExport.name, bytes: blob.size, mime: blob.type};
-      }
-      let x = await renderRange(er, r[0], r[1]);
-      x = await resample(x, cur.sr, outSr); await prog(0.4);
-      let blob, ext;
-      if(fmt === 'mp3'){ blob = await mp3(x, outSr, +o.kbps || 192); ext = 'mp3'; }
-      else if(fmt === 'm4a'){ blob = await m4a(x, outSr, Math.min(256, +o.kbps || 192)); ext = 'm4a'; }
-      else { blob = wav(x, outSr, fmt === 'wav24' ? 24 : 16); ext = 'wav'; }
-      lastExport = {blob, name: name + '.' + ext, mime: blob.type};
-      return {name: lastExport.name, bytes: blob.size, mime: blob.type};
-      } finally { if(ebm) ebm.free(); }
+      try { return await exportReader(ebm || ep.edl(), r[0], r[1], ep.sr, outSr, fmt, +o.kbps || 192, name); }
+      finally { if(ebm) ebm.free(); }
     });
   },
   saveExport: () => {
@@ -2660,7 +3689,9 @@ const AX = window.AX = {
 };
 
 // test hook (tools/wasm/webtest/bed.js): only with ?axtest=1 in the address
-try { if(/[?&]axtest=1(&|$)/.test(location.search)) AX.__t = {BedMix, BedOps, playReader: () => playReader(cur), cur: () => cur, axExp, player: () => player, sinHalfPi, bedMicro, bedSmooth, bedFromLegacy, bedFromJson, bedOut}; } catch(e){}
+try { if(/[?&]axtest=1(&|$)/.test(location.search)) AX.__t = {BedMix, BedOps, playReader: () => playReader(cur), cur: () => cur, axExp, player: () => player, sinHalfPi, bedMicro, bedSmooth, bedFromLegacy, bedFromJson, bedOut,
+  legacyMusic: v => { if(v !== undefined) legacyMusic = !!v; return legacyMusic; }, Montage, MtSt, MtOps, MontageMix, segsHash, sha1hex, mtSha, mtVoiceKey, mtMasterKey,
+  mtReader: mode => mtReader(cur, mode), Source, Edl, seg, mtMeasureRun}; } catch(e){}
 
 // =====================================================================================
 // boot: load the project index, then start the UI
