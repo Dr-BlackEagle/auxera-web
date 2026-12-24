@@ -275,12 +275,15 @@ function sliceE(e, a, b){
 }
 
 // =====================================================================================
-// 0.8.0: altlık müzik izi (music bed). Port of Bed.java / BedMix.java (docs/ALTLIK-PREMIUM.md, docs/KOPRU-YENI.md):
-// the voice track never changes; the bed is mixed only while playing / previewing / exporting. Every bed change is one
-// history step (each undo snapshot carries the bed). Ducking and mixing run in the C core (ax_duck_*, ax_mix_bed),
-// everything around them does the same double/float operations in the same order as BedMix, so the mix is identical.
+// 0.9.0: müzik izi — tek iz, çok parça. Port of Bed.java / BedOps.java / BedMix.java (docs/KOPRU-YENI.md "0.9.0",
+// docs/MUZIK-IZI-090.md): the voice track never changes; the music track is mixed only while playing / previewing /
+// exporting. Every change is one history step (each undo snapshot carries the track). Ducking and mixing run in the
+// C core (ax_duck_*, ax_mix_bed); everything around them does the same double/float operations in the same order as
+// BedMix (envelope, micro fades with the same Taylor sinHalfPi, smooth edge rule), so the mix is bit-identical.
 // =====================================================================================
 const BED_GAIN_MIN = -40, BED_GAIN_MAX = 6, BED_GAIN_DEF = -14, BED_FADE_MAX = 30;
+const CLIP_GAIN_MIN = -40, CLIP_GAIN_MAX = 12, BED_MIN_SEC = 0.05, BED_PASTE_MIN_SEC = 0.1;
+const BED_INF = 2 ** 60;   // Long.MAX_VALUE / 4 in BedOps (an "unbounded" length / room)
 const LN10_20 = 0.11512925464970229;
 // Eq.AxMath.exp (same polynomial as the core's ax::exp): the bed gain must be the very same double as on Android
 const AXF = new Float64Array(1), AXU = new Uint32Array(AXF.buffer);
@@ -306,85 +309,323 @@ function axExp(x){
 const jNum = (v, d) => typeof v === 'number' ? v : (typeof v === 'string' && v.trim() !== '' && !isNaN(+v)) ? +v : d;
 const jBool = (v, d) => typeof v === 'boolean' ? v : (typeof v === 'string' && /^(true|false)$/i.test(v)) ? v.toLowerCase() === 'true' : d;
 const jInt = (v, d) => { const x = jNum(v, NaN); return isFinite(x) ? Math.trunc(x) : d; };
+const jStr = (v, d) => v == null ? d : String(v);
+const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
 const bclamp = (v, lo, hi, def) => (v !== v || v === Infinity || v === -Infinity) ? def : v < lo ? lo : v > hi ? hi : v;
 const rint = x => { const r = Math.round(x); return (r - x === 0.5 && r % 2 !== 0) ? r - 1 : r; };
-/** immutable bed settings (Bed.java) */
-function makeBed(src, name, len, gainDb, offset, loop, fadeIn, fadeOut, duckOn, am, th, at, re, lo){
-  return Object.freeze({src, name: name == null ? '' : String(name), len, gainDb: bclamp(gainDb, BED_GAIN_MIN, BED_GAIN_MAX, BED_GAIN_DEF),
-    offset, loop: !!loop, fadeIn: bclamp(fadeIn, 0, BED_FADE_MAX, 1), fadeOut: bclamp(fadeOut, 0, BED_FADE_MAX, 2), duckOn: !!duckOn,
-    duckAmountDb: bclamp(am, -40, 0, -10), duckThrDb: bclamp(th, -80, 0, -40), duckAtkMs: bclamp(at, 1, 2000, 80),
-    duckRelMs: bclamp(re, 10, 5000, 600), duckLookMs: bclamp(lo, 0, 500, 120)});
+const floorMod = (a, n) => { const r = a % n; return r !== 0 && (r < 0) !== (n < 0) ? r + n : r + 0; };
+const jround = x => x !== x ? 0 : Math.floor(x + 0.5);   // Java Math.round(double)
+
+/** one music clip (Bed.Clip): content at t is src[srcStart + (t − pos)], wrapping at srcLen when looping */
+function makeClip(id, src, name, srcLen, srcStart, pos, len, loop, gainDb, fadeIn, fadeOut){
+  loop = !!loop;
+  return Object.freeze({id, src, name: name == null ? '' : String(name), srcLen, srcStart: loop && srcLen > 0 ? floorMod(srcStart, srcLen) : srcStart,
+    pos, len, loop, gainDb: bclamp(gainDb, CLIP_GAIN_MIN, CLIP_GAIN_MAX, 0), fadeIn: bclamp(fadeIn, 0, BED_FADE_MAX, 0), fadeOut: bclamp(fadeOut, 0, BED_FADE_MAX, 0)});
 }
-const bedFresh = (src, name, len) => makeBed(src, name, len, BED_GAIN_DEF, 0, true, 1, 2, true, -10, -40, 80, 600, 120);
-/** partial update ("src", "len", "name" cannot change; unknown fields ignored) */
+const clipEnd = c => c.pos + c.len;
+const clipAt = (c, npos, nlen, nsrcStart, fi, fo, nid) => makeClip(nid, c.src, c.name, c.srcLen, nsrcStart, npos, nlen, c.loop, c.gainDb, fi, fo);
+const clipWith = (c, g, fi, fo, lp, nlen) => makeClip(c.id, c.src, c.name, c.srcLen, c.srcStart, c.pos, nlen, lp, g, fi, fo);
+const clipMaxLen = c => c.loop ? BED_INF : Math.max(0, c.srcLen - c.srcStart);
+const clipGainLin = c => c.gainDb === 0 ? 1.0 : axExp(c.gainDb * LN10_20);
+const clipJson = c => ({id:c.id, src:c.src, name:c.name, srcLen:c.srcLen, srcStart:c.srcStart, pos:c.pos, len:c.len, loop:c.loop, gainDb:c.gainDb, fadeIn:c.fadeIn, fadeOut:c.fadeOut});
+function clipFromJson(o){
+  if(!isObj(o) || !('src' in o) || !('pos' in o) || !('len' in o)) return null;
+  const len = jInt(o.len, 0); if(len <= 0) return null;
+  return makeClip(jInt(o.id, 0), jInt(o.src, -1), jStr(o.name, ''), jInt(o.srcLen, 0), jInt(o.srcStart, 0), Math.max(0, jInt(o.pos, 0)), len,
+    jBool(o.loop, false), jNum(o.gainDb, 0), jNum(o.fadeIn, 0), jNum(o.fadeOut, 0));
+}
+const clipSame = (a, b) => a.id === b.id && a.src === b.src && a.name === b.name && a.srcLen === b.srcLen && a.srcStart === b.srcStart && a.pos === b.pos
+  && a.len === b.len && a.loop === b.loop && a.gainDb === b.gainDb && a.fadeIn === b.fadeIn && a.fadeOut === b.fadeOut;
+
+/** immutable music track (Bed.java): track gain + ducking, clips sorted by pos, never overlapping, never empty */
+function makeBed(gainDb, duckOn, am, th, at, re, lo, clips){
+  const c = clips.slice().sort((x, y) => x.pos - y.pos);   // stable, like Arrays.sort on objects
+  return Object.freeze({gainDb: bclamp(gainDb, BED_GAIN_MIN, BED_GAIN_MAX, BED_GAIN_DEF), duckOn: !!duckOn,
+    duckAmountDb: bclamp(am, -40, 0, -10), duckThrDb: bclamp(th, -80, 0, -40), duckAtkMs: bclamp(at, 1, 2000, 80),
+    duckRelMs: bclamp(re, 10, 5000, 600), duckLookMs: bclamp(lo, 0, 500, 120), clips: Object.freeze(c)});
+}
+/** same track settings, other clips (empty: the track goes away) */
+const bedWithClips = (b, c) => !c || !c.length ? null : makeBed(b.gainDb, b.duckOn, b.duckAmountDb, b.duckThrDb, b.duckAtkMs, b.duckRelMs, b.duckLookMs, c);
+const bedFresh = c => makeBed(BED_GAIN_DEF, true, -10, -40, 80, 600, 120, c);
+/** first import (like 0.8.0): pos 0, loop, len = voice length (or the file), fade in 1 s, out 2 s */
+const bedFirst = (id, src, name, srcLen, voiceLen) => bedFresh([makeClip(id, src, name, srcLen, 0, 0, voiceLen > 0 ? voiceLen : srcLen, true, 0, 1, 2)]);
+const bedEnd = b => b.clips.length ? clipEnd(b.clips[b.clips.length - 1]) : 0;
+const bedIndexOf = (b, id) => { for(let i = 0; i < b.clips.length; i++) if(b.clips[i].id === id) return i; return -1; };
+const bedMaxId = b => { let m = 0; for(const c of b.clips) m = Math.max(m, c.id); return m; };
+const bedAddSrcs = (b, s) => { if(b) for(const c of b.clips) s.add(c.src); };
+/** track-level partial update (gainDb, duck); clips unchanged, unknown fields ignored */
 function bedWith(b, p){
-  const d = p.duck && typeof p.duck === 'object' && !Array.isArray(p.duck) ? p.duck : null;
+  const d = isObj(p.duck) ? p.duck : null;
   let dOn = b.duckOn, am = b.duckAmountDb, th = b.duckThrDb, at = b.duckAtkMs, re = b.duckRelMs, lo = b.duckLookMs;
   if(d){ dOn = jBool(d.on, dOn); am = jNum(d.amountDb, am); th = jNum(d.thrDb, th); at = jNum(d.atk, at); re = jNum(d.rel, re); lo = jNum(d.look, lo); }
   else if('duck' in p) dOn = jBool(p.duck, dOn);
-  let off = b.offset;
-  if('offset' in p){ const o = jNum(p.offset, off); off = isFinite(o) ? Math.max(-1e12, Math.min(1e12, rint(o))) + 0 : off; }
-  return makeBed(b.src, b.name, b.len, jNum(p.gainDb, b.gainDb), off, jBool(p.loop, b.loop), jNum(p.fadeIn, b.fadeIn), jNum(p.fadeOut, b.fadeOut), dOn, am, th, at, re, lo);
+  return makeBed(jNum(p.gainDb, b.gainDb), dOn, am, th, at, re, lo, b.clips);
 }
+const bedDuckJson = b => ({on:b.duckOn, amountDb:b.duckAmountDb, thrDb:b.duckThrDb, atk:b.duckAtkMs, rel:b.duckRelMs, look:b.duckLookMs});
+/** project file form (no listen, no end) */
+const bedSave = b => ({gainDb:b.gainDb, duck:bedDuckJson(b), clips:b.clips.map(clipJson)});
+const bedOut = (b, listen) => b ? {gainDb:b.gainDb, duck:bedDuckJson(b), listen: !!listen, end: bedEnd(b), clips:b.clips.map(clipJson)} : null;
+/** 0.9.0 form; no clips / invalid -> null; overlapping clips (damaged file) are dropped */
 function bedFromJson(o){
-  if(!o || typeof o !== 'object' || !('src' in o)) return null;
-  return bedWith(makeBed(jInt(o.src, -1), o.name == null ? '' : String(o.name), jInt(o.len, 0), BED_GAIN_DEF, 0, true, 1, 2, true, -10, -40, 80, 600, 120), o);
+  if(!isObj(o) || !Array.isArray(o.clips)) return null;
+  const cs = [];
+  for(const x of o.clips){ const c = clipFromJson(x); if(c) cs.push(c); }
+  cs.sort((x, y) => x.pos - y.pos);
+  const ok = []; let end = -Infinity;
+  for(const c of cs) if(c.pos >= end){ ok.push(c); end = clipEnd(c); }
+  if(!ok.length) return null;
+  return bedWith(bedFresh(ok), o);
 }
-const bedSave = b => ({src:b.src, name:b.name, len:b.len, gainDb:b.gainDb, offset:b.offset, loop:b.loop, fadeIn:b.fadeIn, fadeOut:b.fadeOut,
-  duck:{on:b.duckOn, amountDb:b.duckAmountDb, thrDb:b.duckThrDb, atk:b.duckAtkMs, rel:b.duckRelMs, look:b.duckLookMs}});
-const bedOut = (b, listen) => b ? Object.assign(bedSave(b), {listen: !!listen}) : null;
+/** 0.8.0 bed ({src,name,len,gainDb,offset,loop,fadeIn,fadeOut,duck}) -> one-clip track (Bed.fromLegacy); voiceEnd: that
+ *  state's own voice length (the 0.8.0 bed ended there) */
+function bedFromLegacy(o, voiceEnd, sr){
+  if(!isObj(o) || !('src' in o)) return null;
+  const srcLen = jInt(o.len, 0); if(srcLen <= 0) return null;
+  const off = jNum(o.offset, 0), offset = (off === off && isFinite(off)) ? Math.max(-1e12, Math.min(1e12, rint(off))) + 0 : 0;
+  const loop = jBool(o.loop, true);
+  const pos = Math.max(0, offset);
+  let srcStart = Math.max(0, -offset);
+  if(loop) srcStart = floorMod(srcStart, srcLen);
+  let len = voiceEnd - pos;
+  const natural = loop ? srcLen : srcLen - srcStart;
+  if(!loop) len = Math.min(len, natural);
+  if(len <= 0) len = natural;
+  if(len <= 0) return null;
+  let fo = bclamp(jNum(o.fadeOut, 2.0), 0, BED_FADE_MAX, 2.0);
+  if(!loop && pos + len < voiceEnd && voiceEnd - jround(fo * sr) >= pos + len) fo = 0.0;
+  const c = makeClip(1, jInt(o.src, -1), jStr(o.name, ''), srcLen, srcStart, pos, len, loop, 0.0, jNum(o.fadeIn, 1.0), fo);
+  const t = {gainDb: jNum(o.gainDb, BED_GAIN_DEF)}; if('duck' in o) t.duck = o.duck;
+  return bedWith(bedFresh([c]), t);
+}
 function bedSame(a, b){
   if(a === b) return true; if(!a || !b) return false;
-  return a.src === b.src && a.len === b.len && a.name === b.name && a.gainDb === b.gainDb && a.offset === b.offset && a.loop === b.loop
-    && a.fadeIn === b.fadeIn && a.fadeOut === b.fadeOut && a.duckOn === b.duckOn && a.duckAmountDb === b.duckAmountDb && a.duckThrDb === b.duckThrDb
-    && a.duckAtkMs === b.duckAtkMs && a.duckRelMs === b.duckRelMs && a.duckLookMs === b.duckLookMs;
+  if(!(a.gainDb === b.gainDb && a.duckOn === b.duckOn && a.duckAmountDb === b.duckAmountDb && a.duckThrDb === b.duckThrDb
+    && a.duckAtkMs === b.duckAtkMs && a.duckRelMs === b.duckRelMs && a.duckLookMs === b.duckLookMs && a.clips.length === b.clips.length)) return false;
+  for(let i = 0; i < a.clips.length; i++) if(!clipSame(a.clips[i], b.clips[i])) return false;
+  return true;
 }
 const bedGainLin = b => axExp(b.gainDb * LN10_20);
+/** a and the clip right after it join seamlessly (Bed.smooth): no micro fade on that edge, so a split is inaudible */
+function bedSmooth(a, b, sr){
+  if(clipEnd(a) !== b.pos || a.src !== b.src || a.srcLen !== b.srcLen || a.loop !== b.loop || a.gainDb !== b.gainDb || a.fadeOut !== 0 || b.fadeIn !== 0) return false;
+  if(jround(a.fadeIn * sr) > a.len || jround(b.fadeOut * sr) > b.len) return false;
+  if(a.loop) return a.srcLen > 0 && floorMod(a.srcStart + a.len - b.srcStart, a.srcLen) === 0;
+  return a.srcStart + a.len === b.srcStart;
+}
 
+// ---- BedOps: pure clip operations (input never changes); errors are thrown as BedErr (Turkish message)
+class BedErr extends Error {}
+const bErr = m => new BedErr(m);
+const bMinLen = sr => jround(BED_MIN_SEC * sr);
+const bNeed = (b, id) => { const i = b ? bedIndexOf(b, id) : -1; if(i < 0) throw bErr('Müzik parçası bulunamadı'); return i; };
+const bRes = bed => ({bed, changed: true, extra: {}, ids: []});
+/** [a, b) piece of a clip (source shifts); a cut edge gets fade 0 */
+function bPiece(c, a, b, id){ const na = Math.max(a, c.pos), nb = Math.min(b, clipEnd(c)); return clipAt(c, na, nb - na, c.srcStart + (na - c.pos), na === c.pos ? c.fadeIn : 0, nb === clipEnd(c) ? c.fadeOut : 0, id); }
+const BedOps = {
+  split(b, id, at, sr, ids){
+    if(!b) throw bErr('Müzik yok');
+    let i = -1;
+    if(id > 0) i = bNeed(b, id);
+    else { for(let k = 0; k < b.clips.length; k++) if(b.clips[k].pos < at && at < clipEnd(b.clips[k])) i = k; if(i < 0) throw bErr('İmleçte müzik parçası yok'); }
+    const c = b.clips[i], m = bMinLen(sr);
+    if(at <= c.pos || at >= clipEnd(c)) throw bErr('İmleç bu parçanın içinde değil');
+    if(at - c.pos < m || clipEnd(c) - at < m) throw bErr('Bölme noktası parçanın kenarına çok yakın');
+    const l = clipAt(c, c.pos, at - c.pos, c.srcStart, c.fadeIn, 0, c.id);
+    const r = clipAt(c, at, clipEnd(c) - at, c.srcStart + (at - c.pos), 0, c.fadeOut, ids());
+    const cs = b.clips.slice(); cs[i] = l; cs.splice(i + 1, 0, r);
+    const res = bRes(bedWithClips(b, cs)); res.ids.push(l.id, r.id); return res;
+  },
+  deleteClip(b, id){ const i = bNeed(b, id), cs = b.clips.slice(); cs.splice(i, 1); const res = bRes(bedWithClips(b, cs)); res.ids.push(id); return res; },
+  deleteRange(b, a, e, sr, ids){
+    if(!b) throw bErr('Müzik yok'); if(e <= a) throw bErr('Seçim boş');
+    const m = bMinLen(sr), out = [], res = bRes(null); let any = false;
+    for(const c of b.clips){
+      if(clipEnd(c) <= a || c.pos >= e){ out.push(c); continue; }
+      any = true; res.ids.push(c.id);
+      let keptLeft = false;
+      if(c.pos < a && a - c.pos >= m){ out.push(bPiece(c, c.pos, a, c.id)); keptLeft = true; }
+      if(clipEnd(c) > e && clipEnd(c) - e >= m) out.push(bPiece(c, e, clipEnd(c), keptLeft ? ids() : c.id));
+    }
+    if(!any) throw bErr('Seçimde müzik yok');
+    res.bed = bedWithClips(b, out); return res;
+  },
+  copyClip(b, id){ const c = b.clips[bNeed(b, id)]; return {clips: [clipAt(c, 0, c.len, c.srcStart, c.fadeIn, c.fadeOut, 0)], span: c.len}; },
+  copyRange(b, a, e, sr){
+    if(!b) throw bErr('Müzik yok'); if(e <= a) throw bErr('Seçim boş');
+    const m = bMinLen(sr), ps = [];
+    for(const c of b.clips){ if(clipEnd(c) <= a || c.pos >= e) continue; const p = bPiece(c, a, e, 0); if(p.len >= m) ps.push(p); }
+    if(!ps.length) throw bErr('Seçimde müzik yok');
+    const p0 = ps[0].pos, out = ps.map(p => clipAt(p, p.pos - p0, p.len, p.srcStart, p.fadeIn, p.fadeOut, 0));
+    return {clips: out, span: clipEnd(out[out.length - 1])};
+  },
+  /** room after at: up to the start of the next clip (0 inside a clip) */
+  room(b, at){
+    if(!b) return BED_INF;
+    for(const c of b.clips){ if(c.pos <= at && at < clipEnd(c)) return 0; if(c.pos > at) return c.pos - at; }
+    return BED_INF;
+  },
+  paste(b, bd, at, sr, ids){
+    if(!bd) throw bErr('Müzik panosu boş');
+    at = Math.max(0, at);
+    const room = BedOps.room(b, at);
+    if(room < jround(BED_PASTE_MIN_SEC * sr)) throw bErr('Burada yapıştırmaya yer yok (en az 0,1 sn boşluk gerekir)');
+    const lim = at + Math.min(bd.span, room), m = bMinLen(sr), cs = b ? b.clips.slice() : [], res = bRes(null);
+    for(const p of bd.clips){
+      const pos = at + p.pos; if(pos >= lim) continue;
+      const len = Math.min(p.len, lim - pos); if(len < m) continue;
+      const n = clipAt(p, pos, len, p.srcStart, p.fadeIn, p.fadeOut, ids()); cs.push(n); res.ids.push(n.id);
+    }
+    if(!res.ids.length) throw bErr('Burada yapıştırmaya yer yok');
+    res.bed = bedWithClips(b || bedFresh([cs[0]]), cs);
+    res.extra.shrunk = bd.span > room;
+    return res;
+  },
+  move(b, id, pos){
+    const i = bNeed(b, id), c = b.clips[i];
+    const lo = i > 0 ? clipEnd(b.clips[i - 1]) : 0, hi = i + 1 < b.clips.length ? b.clips[i + 1].pos - c.len : BED_INF;
+    const np = Math.max(lo, Math.min(hi, pos)), res = bRes(b); res.ids.push(id);
+    if(np === c.pos){ res.changed = false; return res; }
+    const cs = b.clips.slice(); cs[i] = clipAt(c, np, c.len, c.srcStart, c.fadeIn, c.fadeOut, c.id); res.bed = bedWithClips(b, cs); return res;
+  },
+  trim(b, id, edge, to, sr){
+    const i = bNeed(b, id), c = b.clips[i], m = bMinLen(sr); let n;
+    if(edge === 'r'){
+      let hi = c.pos + Math.min(clipMaxLen(c), (i + 1 < b.clips.length ? b.clips[i + 1].pos : BED_INF) - c.pos);
+      hi = Math.max(hi, clipEnd(c));
+      const lo = Math.min(c.pos + m, clipEnd(c)), ne = Math.max(lo, Math.min(hi, to));
+      n = clipAt(c, c.pos, ne - c.pos, c.srcStart, c.fadeIn, c.fadeOut, c.id);
+    } else if(edge === 'l'){
+      let lo = i > 0 ? clipEnd(b.clips[i - 1]) : 0;
+      if(!c.loop) lo = Math.max(lo, c.pos - c.srcStart);
+      lo = Math.min(lo, c.pos);
+      const hi = Math.max(clipEnd(c) - m, c.pos), np = Math.max(lo, Math.min(hi, to));
+      n = clipAt(c, np, clipEnd(c) - np, c.srcStart + (np - c.pos), c.fadeIn, c.fadeOut, c.id);
+    } else throw bErr('Geçersiz kenar');
+    const res = bRes(b); res.ids.push(id);
+    if(n.pos === c.pos && n.len === c.len){ res.changed = false; return res; }
+    const cs = b.clips.slice(); cs[i] = n; res.bed = bedWithClips(b, cs); return res;
+  },
+  clip(b, id, j, sr){
+    const i = bNeed(b, id), c = b.clips[i], loop = jBool(j.loop, c.loop); let len = c.len;
+    if(c.loop && !loop){
+      const max = c.srcLen - c.srcStart;
+      if(max < bMinLen(sr)) throw bErr('Döngü kapatılamaz: parça kaynağın sonuna çok yakın başlıyor');
+      len = Math.min(len, max);
+    }
+    const n = clipWith(c, jNum(j.gainDb, c.gainDb), jNum(j.fadeIn, c.fadeIn), jNum(j.fadeOut, c.fadeOut), loop, len), res = bRes(b); res.ids.push(id);
+    if(clipSame(n, c)){ res.changed = false; return res; }
+    const cs = b.clips.slice(); cs[i] = n; res.bed = bedWithClips(b, cs); return res;
+  },
+  /** a new file at `at` as a new clip (shortened to fit the room; loop on) */
+  add(b, src, name, srcLen, at, sr, ids){
+    at = Math.max(0, at);
+    const room = BedOps.room(b, at);
+    if(room < jround(BED_PASTE_MIN_SEC * sr)) throw bErr('Burada müzik eklemeye yer yok (en az 0,1 sn boşluk gerekir)');
+    const len = Math.min(srcLen, room), sec = len / sr;
+    const n = makeClip(ids(), src, name, srcLen, 0, at, len, true, 0.0, Math.min(1.0, sec / 4), Math.min(2.0, sec / 4));
+    const cs = b ? b.clips.slice() : []; cs.push(n);
+    const res = bRes(bedWithClips(b || bedFresh([n]), cs)); res.ids.push(n.id); res.extra.shrunk = len < srcLen; return res;
+  },
+  /** invariants: sorted, no overlap, pos >= 0, len >= 1, inside the source when not looping, unique ids; message or null */
+  check(b){
+    if(!b) return null; let end = 0; const seen = new Set();
+    for(const c of b.clips){
+      if(c.pos < end) return 'çakışma/sıra ' + c.id;
+      if(c.len <= 0) return 'boş parça ' + c.id;
+      if(!c.loop && (c.srcStart < 0 || c.srcStart + c.len > c.srcLen)) return 'kaynak dışı ' + c.id;
+      if(c.loop && (c.srcStart < 0 || c.srcStart >= c.srcLen)) return 'srcStart ' + c.id;
+      if(seen.has(c.id)) return 'kimlik tekrar ' + c.id; seen.add(c.id);
+      end = clipEnd(c);
+    }
+    return null;
+  },
+};
+
+// ---- BedMix: voice + music track
 const BM_CAP = 1 << 16, BM_CH = 4096, BM_EXACT_MAX = 4000000;
 const bmIdx = j => { const r = j % BM_CAP; return r < 0 ? r + BM_CAP : r; };
-/** fade-in / fade-out factor at project position t */
-function bedFade(t, t0, fi, fo, n){
-  let a = 1.0, b = 1.0;
-  if(fi > 0){ let x = ((t - t0) + 0.5) / fi; x = x < 0.0 ? 0.0 : (x > 1.0 ? 1.0 : x); a = x * x; }
-  if(fo > 0){ let y = ((n - t) - 0.5) / fo; y = y < 0.0 ? 0.0 : (y > 1.0 ? 1.0 : y); b = y * y; }
-  return a * b;
+/** sin(π/2 · u), u ∈ [0, 1]: fixed-order Taylor series, the same operations as BedMix.sinHalfPi (same doubles) */
+function sinHalfPi(u){
+  const z = u * 1.5707963267948966, z2 = z * z;
+  let r = 1.0 - z2 / 210.0;
+  r = 1.0 - z2 / 156.0 * r; r = 1.0 - z2 / 110.0 * r; r = 1.0 - z2 / 72.0 * r;
+  r = 1.0 - z2 / 42.0 * r; r = 1.0 - z2 / 20.0 * r; r = 1.0 - z2 / 6.0 * r;
+  return z * r;
 }
-/** raw bed samples for project positions [t, t+n) */
-function readBed(bed, src, voiceEnd, t, out, off, n){
-  let k = 0; const len = bed.len;
-  while(k < n){
-    const p = t + k; let run, q;
-    if(p < 0 || p >= voiceEnd || len <= 0 || (p < bed.offset && bed.loop)){
-      const until = p < 0 ? 0 : (p >= voiceEnd || len <= 0 ? Infinity : bed.offset);
-      run = Math.min(n - k, Math.max(1, until - p)); out.fill(0, off + k, off + k + run); k += run; continue;
+/** micro fade table H[k] = sin²(π/2 · (k+0.5)/M), M = round(0.003·sr) */
+function bedMicro(sr){ const m = Math.max(1, jround(0.003 * sr)), h = new Float64Array(m); for(let k = 0; k < m; k++){ const s = sinHalfPi((k + 0.5) / m); h[k] = s * s; } return h; }
+/** precomputed per clip values (BedMix.Lane) */
+class Lane {
+  constructor(c, s, sr, mL, mR){ this.c = c; this.s = s; this.pos = c.pos; this.end = clipEnd(c); this.fi = jround(c.fadeIn * sr); this.fo = jround(c.fadeOut * sr); this.mL = mL; this.mR = mR; this.cg = clipGainLin(c); }
+  /** envelope at project position t (pos <= t < end): fades × micro fades × clip gain */
+  env(t, h){
+    let a = 1.0, b = 1.0;
+    if(this.fi > 0){ let x = ((t - this.pos) + 0.5) / this.fi; x = x < 0.0 ? 0.0 : (x > 1.0 ? 1.0 : x); a = x * x; }
+    let k = t - this.pos;
+    if(this.mL && k < h.length) a = Math.min(a, h[k]);
+    if(this.fo > 0){ let y = ((this.end - t) - 0.5) / this.fo; y = y < 0.0 ? 0.0 : (y > 1.0 ? 1.0 : y); b = y * y; }
+    k = this.end - 1 - t;
+    if(this.mR && k < h.length) b = Math.min(b, h[k]);
+    let f = a * b;
+    if(this.cg !== 1.0) f = f * this.cg;
+    return f;
+  }
+  /** raw source for project positions [p, p+n) (all inside the clip) */
+  read(p, out, off, n){
+    const c = this.c; let k = 0;
+    while(k < n){
+      let q = c.srcStart + (p + k - this.pos), run;
+      if(c.loop && c.srcLen > 0) q = q % c.srcLen;
+      if(!this.s || q < 0 || q >= c.srcLen){ run = c.loop || q < 0 ? Math.min(n - k, Math.max(1, -q)) : n - k; out.fill(0, off + k, off + k + run); }
+      else { run = Math.min(n - k, c.srcLen - q); this.s.read(q, out, off + k, run, 1); }
+      k += run;
     }
-    q = p - bed.offset;
-    if(bed.loop){ q = q % len; run = Math.min(n - k, len - q, voiceEnd - p); }
-    else if(q < 0){ run = Math.min(n - k, -q); out.fill(0, off + k, off + k + run); k += run; continue; }
-    else if(q >= len){ run = Math.min(n - k, voiceEnd - p); out.fill(0, off + k, off + k + run); k += run; continue; }
-    else run = Math.min(n - k, len - q, voiceEnd - p);
-    src.read(q, out, off + k, run, 1);
+  }
+}
+function bedLanes(bed, srcs, sr){
+  const cs = bed.clips, l = [];
+  for(let i = 0; i < cs.length; i++){
+    const mL = !(i > 0 && bedSmooth(cs[i - 1], cs[i], sr)), mR = !(i + 1 < cs.length && bedSmooth(cs[i], cs[i + 1], sr));
+    l.push(new Lane(cs[i], srcs.get(cs[i].src) || null, sr, mL, mR));
+  }
+  return l;
+}
+/** first lane with end > t (or lanes.length) */
+function laneFind(ln, t){ let lo = 0, hi = ln.length; while(lo < hi){ const m = (lo + hi) >>> 1; if(ln[m].end <= t) lo = m + 1; else hi = m; } return lo; }
+/** track: raw source and envelope (0 where no clip) for project positions [t, t+n) */
+function readTrack(ln, h, t, raw, env, n){
+  let i = laneFind(ln, t), k = 0;
+  while(k < n){
+    const p = t + k;
+    while(i < ln.length && ln[i].end <= p) i++;
+    if(i >= ln.length || ln[i].pos > p){
+      const until = i >= ln.length ? Infinity : ln[i].pos, run = Math.min(n - k, until - p);
+      raw.fill(0, k, k + run); env.fill(0, k, k + run); k += run; continue;
+    }
+    const l = ln[i], run = Math.min(n - k, l.end - p);
+    l.read(p, raw, k, run);
+    for(let q = 0; q < run; q++) env[k + q] = l.env(p + q, h);
     k += run;
   }
 }
-/** Reader: voice + bed (BedMix.java). Ducking is streaming; the last 64 Ki mixed samples stay in a ring so the
+/** Reader: voice + music track (BedMix.java). Ducking is streaming; the last 64 Ki mixed samples stay in a ring so the
  *  resampler's overlapping reads and short rewinds are exact; a far jump re-warms the ducker W = max(1 s, 8·release) + L
  *  samples early (from the start, i.e. exact, when that reaches position 0). One reader per consumer. */
 class BedMix {
-  constructor(voice, base, voiceEnd, bed, src, sr, bedOnly){
-    Object.assign(this, {voice, base, voiceEnd, bed, src, sr, bedOnly}); this.listen = true;
-    this.g = bedGainLin(bed); this.t0 = Math.max(0, bed.offset); this.fi = Math.round(bed.fadeIn * sr); this.fo = Math.round(bed.fadeOut * sr);
+  constructor(voice, base, bed, srcs, sr, bedOnly){
+    Object.assign(this, {voice, base, bed, sr, bedOnly}); this.listen = true;
+    this.g = bedGainLin(bed); this.lanes = bedLanes(bed, srcs, sr); this.h = bedMicro(sr);
     this.duck = null; this.look = 0;
     if(bed.duckOn){ this.duck = this.newDuck(); this.look = this.duck.lookahead(); }
-    this.warm = Math.max(sr, Math.round(8.0 * bed.duckRelMs * sr / 1000.0)) + this.look;
+    this.warm = Math.max(sr, jround(8.0 * bed.duckRelMs * sr / 1000.0)) + this.look;
     this.ring = new Float32Array(BM_CAP); this.validLo = Infinity; this.next = -Infinity;
-    this.vbuf = new Float32Array(BM_CH + this.look); this.bbuf = new Float32Array(BM_CH); this.gbuf = new Float32Array(BM_CH);
+    this.vbuf = new Float32Array(BM_CH + this.look); this.bbuf = new Float32Array(BM_CH); this.ebuf = new Float64Array(BM_CH); this.gbuf = new Float32Array(BM_CH);
     this.dbuf = new Float32Array(BM_CH); this.obuf = new Float32Array(BM_CH); this.zero = new Float32Array(BM_CH);
   }
   newDuck(){ const b = this.bed; return new D.DuckNative(this.sr, b.duckAmountDb, b.duckThrDb, b.duckAtkMs, b.duckRelMs, b.duckLookMs); }
   free(){ if(this.duck) this.duck.free(); this.duck = null; }
-  get total(){ return this.voice.total != null ? this.voice.total : this.voiceEnd; }
+  /** reader length: max(voice, last clip end − base) */
+  get total(){ return Math.max(this.voice.total || 0, bedEnd(this.bed) - this.base); }
   reset(j){
     const s = j < 0 ? j : Math.max(0, j - this.warm);
     if(this.duck){
@@ -396,11 +637,11 @@ class BedMix {
   step(m){
     const j = this.next, t = this.base + j;
     this.voice.read(j, this.vbuf, 0, m + this.look);
-    readBed(this.bed, this.src, this.voiceEnd, t, this.bbuf, 0, m);
+    readTrack(this.lanes, this.h, t, this.bbuf, this.ebuf, m);
     if(this.duck){
       this.duck.gain(this.vbuf, this.look, this.dbuf, 0, m);
-      for(let i = 0; i < m; i++) this.gbuf[i] = this.dbuf[i] * bedFade(t + i, this.t0, this.fi, this.fo, this.voiceEnd);
-    } else for(let i = 0; i < m; i++) this.gbuf[i] = bedFade(t + i, this.t0, this.fi, this.fo, this.voiceEnd);
+      for(let i = 0; i < m; i++) this.gbuf[i] = this.dbuf[i] * this.ebuf[i];
+    } else for(let i = 0; i < m; i++) this.gbuf[i] = this.ebuf[i];
     D.mixBed(this.bedOnly ? this.zero : this.vbuf, 0, this.bbuf, 0, this.gbuf, 0, this.g, this.obuf, 0, m);
     const r = bmIdx(j), first = Math.min(m, BM_CAP - r);
     this.ring.set(this.obuf.subarray(0, first), r); if(first < m) this.ring.set(this.obuf.subarray(first, m), 0);
@@ -420,27 +661,30 @@ class BedMix {
   }
 }
 const clip16j = f => { const r = Math.round(f); const i = r <= 32767 ? r : 32767; return i >= -32767 ? i : -32767; };
-/** bed lane peaks (BedMix.peaks): heard bed contribution, AX.peaks format; exact up to 4 M samples, else approximate */
-function bedPeaksOf(edl, bed, src, sr, start, spp, cols){
+/** column c = min/max of x over [i0, i1) ∩ [lo, hi) (0 if empty), Edl.peaks format */
+function bmMinmax(x, i0, i1, lo, hi, res, c){
+  let mn = 1e9, mx = -1e9;
+  for(let p = Math.max(i0, lo), e = Math.min(i1, hi); p < e; p++){ const v = x[p]; if(v < mn) mn = v; if(v > mx) mx = v; }
+  if(mn > mx){ mn = 0; mx = 0; }
+  res[c * 2] = clip16j(Math.fround(mn * 32767)); res[c * 2 + 1] = clip16j(Math.fround(mx * 32767));
+}
+/** heard track contribution (clip gain, fades, track gain, ducking; no voice), AX.peaks format (BedMix.peaks); exact up
+ *  to 4 M samples, else approximate; outside [0, mixLen) 0 */
+function bedPeaksOf(edl, bed, srcs, sr, start, spp, cols, mixLen){
   const res = new Int16Array(cols * 2); if(cols <= 0) return res;
-  const n = edl.total;
   if(spp * cols <= BM_EXACT_MAX){
     const a = Math.floor(start), len = Math.min(BM_EXACT_MAX + 2, Math.ceil(cols * spp + start) + 1 - a);
-    const x = new Float32Array(Math.max(1, len)), m = new BedMix(edl, 0, n, bed, src, sr, true);
+    const x = new Float32Array(Math.max(1, len)), m = new BedMix(edl, 0, bed, srcs, sr, true);
     try { m.read(a, x, 0, len); } finally { m.free(); }
     for(let c = 0; c < cols; c++){
       const p0 = Math.floor(c * spp + start); let p1 = Math.floor((c + 1) * spp + start); if(p1 <= p0) p1 = p0 + 1;
-      let lo = 1e9, hi = -1e9;
-      for(let p = p0; p < p1; p++){ const i = p - a; if(i >= 0 && i < len && p >= 0 && p < n){ const v = x[i]; if(v < lo) lo = v; if(v > hi) hi = v; } }
-      if(lo > hi){ lo = 0; hi = 0; }
-      res[c * 2] = clip16j(Math.fround(lo * 32767)); res[c * 2 + 1] = clip16j(Math.fround(hi * 32767));
+      bmMinmax(x, p0 - a, p1 - a, Math.max(0, -a), Math.min(len, mixLen - a), res, c);
     }
     return res;
   }
-  const g = bedGainLin(bed), t0 = Math.max(0, bed.offset), fi = Math.round(bed.fadeIn * sr), fo = Math.round(bed.fadeOut * sr);
-  const duckDb = new Float64Array(cols);
+  const g = bedGainLin(bed), ln = bedLanes(bed, srcs, sr), h = bedMicro(sr), duckDb = new Float64Array(cols);
   if(bed.duckOn){
-    const shift = Math.round(bed.duckLookMs * sr / 1000.0 / spp), vp = edl.peaks(start, spp, cols + shift + 1);
+    const shift = jround(bed.duckLookMs * sr / 1000.0 / spp), vp = edl.peaks(start, spp, cols + shift + 1);
     const depth = Math.min(60.0, Math.abs(bed.duckAmountDb)), ca = Math.exp(-spp * 1000.0 / (bed.duckAtkMs * sr)), cr = Math.exp(-spp * 1000.0 / (bed.duckRelMs * sr));
     let gr = 0.0;
     for(let c = 0; c < cols; c++){
@@ -449,31 +693,74 @@ function bedPeaksOf(edl, bed, src, sr, start, spp, cols){
       const co = want > gr ? ca : cr; gr = co * gr + (1.0 - co) * want; duckDb[c] = gr;
     }
   }
+  let i = 0;
   for(let c = 0; c < cols; c++){
-    const p0 = Math.max(0, Math.floor(c * spp + start)), p1 = Math.min(n, Math.floor((c + 1) * spp + start));
+    const p0 = Math.max(0, Math.floor(c * spp + start)), p1 = Math.min(mixLen, Math.floor((c + 1) * spp + start));
     let lo = 0, hi = 0;
-    if(p1 > p0){ const mm = bedSrcPeak(bed, src, p0, p1); if(mm){ const k = g * bedFade(Math.floor((p0 + p1) / 2), t0, fi, fo, n) * Math.pow(10.0, -duckDb[c] / 20.0); lo = Math.fround(mm[0] * k); hi = Math.fround(mm[1] * k); } }
+    while(i < ln.length && ln[i].end <= p0) i++;
+    for(let k = i; k < ln.length && ln[k].pos < p1 && p1 > p0; k++){
+      const l = ln[k], a = Math.max(p0, l.pos), b = Math.min(p1, l.end); if(b <= a) continue;
+      const mm = laneSrcPeak(l, l.c.srcStart + (a - l.pos), b - a);
+      if(mm){ const f = g * l.env(Math.floor((a + b) / 2), h) * Math.pow(10.0, -duckDb[c] / 20.0); lo = Math.min(lo, Math.fround(mm[0] * f)); hi = Math.max(hi, Math.fround(mm[1] * f)); }
+    }
     res[c * 2] = clip16j(lo); res[c * 2 + 1] = clip16j(hi);
   }
   return res;
 }
-function bedSrcPeak(bed, src, p0, p1){
-  const len = bed.len; if(len <= 0) return null;
+/** one clip's content (clip gain, fades, micro fades, track gain; NO ducking) from `from` samples after the clip start
+ *  (BedMix.clipPeaks); outside the clip (drag preview): the raw source × clip gain × track gain */
+function bedClipPeaksOf(bed, idx, srcs, sr, from, spp, cols){
+  const res = new Int16Array(cols * 2); if(cols <= 0) return res;
+  const l = bedLanes(bed, srcs, sr)[idx], h = bedMicro(sr), g = bedGainLin(bed);
+  if(spp * cols <= BM_EXACT_MAX){
+    const a = Math.floor(from), len = Math.min(BM_EXACT_MAX + 2, Math.ceil(cols * spp + from) + 1 - a);
+    const x = new Float32Array(Math.max(1, len));
+    laneSrcRead(l, l.c.srcStart + a, x, len);
+    for(let k = 0; k < len; k++){ const r = a + k, e = r >= 0 && r < l.c.len ? Math.fround(l.env(l.pos + r, h)) : l.cg; x[k] = (x[k] * g) * e; }
+    for(let c = 0; c < cols; c++){
+      const p0 = Math.floor(c * spp + from); let p1 = Math.floor((c + 1) * spp + from); if(p1 <= p0) p1 = p0 + 1;
+      bmMinmax(x, p0 - a, p1 - a, 0, len, res, c);
+    }
+    return res;
+  }
+  for(let c = 0; c < cols; c++){
+    const r0 = Math.floor(c * spp + from), r1 = Math.floor((c + 1) * spp + from);
+    let lo = 0, hi = 0;
+    if(r1 > r0){
+      const mm = laneSrcPeak(l, l.c.srcStart + r0, r1 - r0);
+      if(mm){ const mid = Math.trunc((r0 + r1) / 2), f = g * (mid >= 0 && mid < l.c.len ? l.env(l.pos + mid, h) : l.cg); lo = Math.fround(mm[0] * f); hi = Math.fround(mm[1] * f); }
+    }
+    res[c * 2] = clip16j(lo); res[c * 2 + 1] = clip16j(hi);
+  }
+  return res;
+}
+/** n source samples from q0 (looping: mod srcLen, else 0 outside [0, srcLen)) */
+function laneSrcRead(l, q0, out, n){
+  const c = l.c; let k = 0;
+  while(k < n){
+    let q = q0 + k; if(c.loop && c.srcLen > 0) q = floorMod(q, c.srcLen);
+    let run;
+    if(!l.s || q < 0 || q >= c.srcLen){ run = q < 0 ? Math.min(n - k, -q) : n - k; out.fill(0, k, k + run); }
+    else { run = Math.min(n - k, c.srcLen - q); l.s.read(q, out, k, run, 1); }
+    k += run;
+  }
+}
+/** 256-sample block peaks (min, max; int16 units) of source range [qa, qa+n) (wrapping when looping), or null */
+function laneSrcPeak(l, qa, n){
+  const c = l.c, len = c.srcLen, s = l.s; if(len <= 0 || !s || n <= 0) return null;
   const mm = [32767, -32767]; let any = false;
-  const blocks = (qa, qb) => { const pk = src.pk, b0 = Math.max(0, Math.floor(qa / 256)), b1 = Math.min(src.nBlocks - 1, Math.floor((qb - 1) / 256)); let a = false;
-    for(let b = b0; b <= b1; b++){ const lo = pk[2 * b], hi = pk[2 * b + 1]; if(lo < mm[0]) mm[0] = lo; if(hi > mm[1]) mm[1] = hi; a = true; } return a; };
-  if(bed.loop){
-    const a = Math.max(p0, bed.offset); if(a >= p1) return null;
-    if(p1 - a >= len) any = blocks(0, len) || any;
-    else { const qa = ((a - bed.offset) % len + len) % len, qb = qa + (p1 - a); if(qb <= len) any = blocks(qa, qb) || any; else { any = blocks(qa, len) || any; any = blocks(0, qb - len) || any; } }
-  } else { const qa = Math.max(0, p0 - bed.offset), qb = Math.min(len, p1 - bed.offset); if(qb > qa) any = blocks(qa, qb) || any; }
+  const blocks = (a, b) => { const pk = s.pk, b0 = Math.max(0, Math.floor(a / 256)), b1 = Math.min(s.nBlocks - 1, Math.floor((b - 1) / 256)); let r = false;
+    for(let k = b0; k <= b1; k++){ const lo = pk[2 * k], hi = pk[2 * k + 1]; if(lo < mm[0]) mm[0] = lo; if(hi > mm[1]) mm[1] = hi; r = true; } return r; };
+  if(c.loop){
+    if(n >= len) any = blocks(0, len) || any;
+    else { const a = floorMod(qa, len), b = a + n; if(b <= len) any = blocks(a, b) || any; else { any = blocks(a, len) || any; any = blocks(0, b - len) || any; } }
+  } else { const a = Math.max(0, qa), b = Math.min(len, qa + n); if(b > a) any = blocks(a, b) || any; }
   return any ? mm : null;
 }
-/** playback reader: BedMix when the project has a bed (listen off = voice passes through) */
+/** playback reader: BedMix when the project has music (listen off = voice passes through) */
 function playReader(p){
-  const bed = p.bed, s = bed ? p.sources.get(bed.src) : null;
-  if(!bed || !s) return p.edl();
-  const m = new BedMix(p.edl(), 0, p.length(), bed, s, p.sr, false); m.listen = p.bedListen; return m;
+  if(!p.bed) return p.edl();
+  const m = new BedMix(p.edl(), 0, p.bed, p.sources, p.sr, false); m.listen = p.bedListen; return m;
 }
 
 // ---- premium (0.8.0: KAPALI). Web: the layer is off; ?premiumtest=1 shows the developer test toggle (like the
@@ -505,7 +792,17 @@ class Project {
     this.noise = null; this.noiseA = -1; this.noiseB = -1;
     this._edl = null; this.loaded = false; this.saveT = 0;
     this.store = meta.store || 'idb'; this.loading = 0;
-    this.bed = null; this.firstBed = null; this.bedListen = true;   // 0.8.0 altlık (bed is part of every history snapshot)
+    this.bed = null; this.firstBed = null; this.bedListen = true;   // music track (part of every history snapshot)
+    this.clipSeq = 1;   // 0.9.0: next music clip id (grows project-wide; never reused by history states)
+  }
+  nextClipId(){ return this.clipSeq++; }
+  /** mix length: max(voice end, end of the last music clip) */
+  mixLen(){ return Math.max(this.length(), this.bed ? bedEnd(this.bed) : 0); }
+  /** advances clipSeq past every clip id in the project (Project.bumpClipSeq) */
+  bumpClipSeq(){
+    let m = 0; const f = b => { if(b) m = Math.max(m, bedMaxId(b)); };
+    f(this.bed); f(this.firstBed); for(const u of this.undo) f(u.bed); for(const r of this.redo) f(r.bed);
+    if(this.clipSeq <= m) this.clipSeq = m + 1;
   }
   // ---- memory: only sources the current timeline (or the clipboard / a running take) uses stay in RAM.
   // Others (undo history, the original take after processing) are dropped once saved and read back on demand.
@@ -513,7 +810,8 @@ class Project {
     const s = new Set(); for(const g of this.segs) s.add(g.src);
     if(clip && clipProject === this.id) for(const g of clip) s.add(g.src);
     if(this.recSrc >= 0) s.add(this.recSrc);
-    if(this.bed) s.add(this.bed.src);
+    bedAddSrcs(this.bed, s);
+    if(bedBoard && bedBoardProject === this.id) for(const c of bedBoard.clips) s.add(c.src);   // music clipboard
     s.delete(SIL); return s;
   }
   needsLoad(){ for(const id of this.residentSet()){ const s = this.sources.get(id); if(s && !s.loaded) return true; } return false; }
@@ -637,15 +935,16 @@ class Project {
   referenced(withHistory, withFirst){
     const s = new Set(); const addL = l => { if(l) for(const g of l) s.add(g.src); };
     addL(this.segs); if(withFirst) addL(this.first);
-    if(this.bed) s.add(this.bed.src); if(withFirst && this.firstBed) s.add(this.firstBed.src);
-    if(withHistory){ for(const u of this.undo){ addL(u.segs); if(u.bed) s.add(u.bed.src); } for(const r of this.redo){ addL(r.segs); if(r.bed) s.add(r.bed.src); } }
+    bedAddSrcs(this.bed, s); if(withFirst) bedAddSrcs(this.firstBed, s);
+    if(withHistory){ for(const u of this.undo){ addL(u.segs); bedAddSrcs(u.bed, s); } for(const r of this.redo){ addL(r.segs); bedAddSrcs(r.bed, s); } }
     if(clip && clipProject === this.id) addL(clip);
+    if(bedBoard && bedBoardProject === this.id) for(const c of bedBoard.clips) s.add(c.src);
     if(this.recSrc >= 0) s.add(this.recSrc);
     return s;
   }
   reclaimable(){
     const cur = new Set(this.segs.map(g => g.src)), orig = new Set((this.first || []).map(g => g.src));
-    if(this.bed) cur.add(this.bed.src); if(this.first && this.firstBed) orig.add(this.firstBed.src);
+    bedAddSrcs(this.bed, cur); if(this.first) bedAddSrcs(this.firstBed, orig);
     let keepOrig = 0, all = 0;
     for(const [k, s] of this.sources){ if(cur.has(k)) continue; all += s.bytes(); if(!orig.has(k)) keepOrig += s.bytes(); }
     return [keepOrig, all];
@@ -657,15 +956,17 @@ class Project {
   }
   meta(){
     const flat = l => l ? l.flatMap(g => [g.src, g.start, g.len, g.gain]) : null;
-    const saveU = this.undo.slice(-MAX_SAVED_UNDO), snap = u => u.bed ? [u.label, flat(u.segs), bedSave(u.bed)] : [u.label, flat(u.segs)];
+    const saveU = this.undo.slice(-MAX_SAVED_UNDO), snap = u => u.bed ? [u.label, flat(u.segs), bedSave(u.bed)] : [u.label, flat(u.segs)];   // 3rd item: music track (0.9.0 form, "clips")
     const m = {id:this.id, name:this.name, sr:this.sr, created:this.created, modified:this.modified, nextSrc:this.nextSrc, store:this.store,
       segs:flat(this.segs), first:flat(this.first), undo:saveU.map(snap), redo:this.redo.slice(-MAX_SAVED_UNDO).map(snap),
       script:this.script, cues:this.cues, marks:this.marks, recSrc:this.recSrc, recA:this.recA, recB:this.recB,
       noise:this.noise ? Array.from(this.noise) : null, noiseA:this.noiseA, noiseB:this.noiseB, roomDb:this.roomDb,
       sources:[...this.sources.values()].map(s => [s.id, s.len]), len:this.length()};
-    // 0.8.0: same field names as Android's project.json; a project without a bed is written exactly as before
-    if(this.bed) m.bed = bedSave(this.bed);
-    if(this.firstBed) m.firstBed = bedSave(this.firstBed);
+    // 0.9.0: same field names as Android's project.json ("music", "firstMusic", "clipSeq"; 0.8.0 wrote "bed"/"firstBed");
+    // a project without music is written exactly as before
+    if(this.bed) m.music = bedSave(this.bed);
+    if(this.firstBed) m.firstMusic = bedSave(this.firstBed);
+    if(this.bed || this.firstBed || this.clipSeq > 1) m.clipSeq = this.clipSeq;
     if(!this.bedListen) m.bedListen = false;
     return m;
   }
@@ -722,6 +1023,7 @@ function upsertMeta(m){ metas.set(m.id, m); }
 function deleteChunks(pid, src){ const m = (cur && cur.id === pid) ? cur : metas.get(pid); Promise.resolve().then(() => storeOf(m).remove(pid, src)).catch(()=>{}); }
 
 let cur = null, clip = null, clipLen = 0, clipProject = null;
+let bedBoard = null, bedBoardProject = null, bedImportAt = null;   // 0.9.0 music clipboard (separate from the voice one); AX.bedImport({at})
 let busy = false, cancel = false, busyLabel = '', progress = 0;
 let player = null, rec = null, keysOn = false;
 let lastExport = null;
@@ -735,10 +1037,20 @@ async function loadProject(id){
   const p = new Project(m);
   p.segs = segsFrom(m.segs);
   const known = new Set((m.sources || []).map(x => x[0]));
-  const bedFrom = o => { const b = bedFromJson(o); return b && known.has(b.src) ? b : null; };   // its audio must exist
-  p.undo = (m.undo || []).map(u => ({label: u[0], segs: segsFrom(u[1]), bed: bedFrom(u[2])}));
-  p.redo = (m.redo || []).map(u => ({label: u[0], segs: segsFrom(u[1]), bed: bedFrom(u[2])}));
-  p.bed = bedFrom(m.bed); p.firstBed = bedFrom(m.firstBed); p.bedListen = m.bedListen !== false;
+  // clips whose audio is missing are dropped (none left: no music) (Project.bedFrom)
+  const bedFrom = b => { if(!b) return null; const ok = b.clips.filter(c => known.has(c.src)); return ok.length === b.clips.length ? b : bedWithClips(b, ok); };
+  // history item: 0.9.0 track ("clips") or a web 0.8.0 bed, which becomes one clip with that state's own voice length
+  const snapBed = (o, segs) => bedFrom(isObj(o) && 'clips' in o ? bedFromJson(o) : bedFromLegacy(o, total(segs), p.sr));
+  p.undo = (m.undo || []).map(u => { const segs = segsFrom(u[1]); return {label: u[0], segs, bed: snapBed(u[2], segs)}; });
+  p.redo = (m.redo || []).map(u => { const segs = segsFrom(u[1]); return {label: u[0], segs, bed: snapBed(u[2], segs)}; });
+  p.clipSeq = Math.max(1, jInt(m.clipSeq, 1));
+  if('music' in m || 'firstMusic' in m){ p.bed = bedFrom(bedFromJson(m.music)); p.firstBed = bedFrom(bedFromJson(m.firstMusic)); }
+  else if('bed' in m || 'firstBed' in m){   // web 0.8.0 project: one bed -> one clip
+    p.bed = bedFrom(bedFromLegacy(m.bed, total(p.segs), p.sr));
+    p.firstBed = bedFrom(bedFromLegacy(m.firstBed, m.first ? total(segsFrom(m.first)) : 0, p.sr));
+  }
+  p.bedListen = m.bedListen !== false;
+  p.bumpClipSeq();
   if(m.first){
     const f0 = segsFrom(m.first); const all = [p.segs, ...p.undo.map(u => u.segs), ...p.redo.map(u => u.segs)]; const f = p.first = all.find(l => sameSegs(l, f0)) || f0;
     // bed steps share the voice list (same object); after loading every state with the same content points to first again,
@@ -1123,6 +1435,13 @@ function startJob(op, label, fn, noProject){
 }
 function range(a, b){ const len = cur.length(); return [Math.max(0, Math.min(len, Math.floor(Math.min(a, b)))), Math.max(0, Math.min(len, Math.floor(Math.max(a, b))))]; }
 function fullIfEmpty(a, b){ const r = range(a, b); return r[1] > r[0] ? r : [0, cur.length()]; }
+/** mix range: inside [0, mixLen]; empty -> all (Engine.mixRange) */
+/** before the picker opens: is there room at `at` (error JSON) (Engine.bedImportCheck) */
+function bedImportCheck(at){
+  const p = cur; if(!p || at == null || !p.bed) return null;
+  return BedOps.room(p.bed, Math.max(0, at)) < jround(BED_PASTE_MIN_SEC * p.sr) ? err('Burada müzik eklemeye yer yok (en az 0,1 sn boşluk gerekir)') : null;
+}
+function mixRange(d, d2){ const n = cur.mixLen(), a = Math.max(0, Math.min(n, Math.trunc(Math.min(d, d2)))), b = Math.max(0, Math.min(n, Math.trunc(Math.max(d, d2)))); return b <= a ? [0, n] : [a, b]; }
 function done(extra){ cur.saveSoon(); kickResident(); return J(Object.assign(JSON.parse(state()), extra || {})); }
 /** After undo / history jumps the timeline may use sources that were dropped from memory: read them back
  *  (shown as a short job; editing and playback wait for it). */
@@ -1439,7 +1758,8 @@ function state(){
   const p = cur; if(!p) return J({open:false});
   return J({ok:true, open:true, id:p.id, name:p.name, sr:p.sr, bps:4, len:p.length(), canUndo:p.undo.length > 0, canRedo:p.redo.length > 0,
     undoLabel:p.undoLabel(), redoLabel:p.redoLabel(), clip: clip && clipProject === p.id ? clipLen : 0, noise:!!p.noise, noiseSrc: p.noise ? (p.noiseA < 0 ? 'room' : 'sel') : '',
-    noiseA:p.noiseA, noiseB:p.noiseB, segs:p.segs.length, roomDb: p.roomDb != null ? p.roomDb : -999, bed: bedOut(p.bed, p.bedListen)});
+    noiseA:p.noiseA, noiseB:p.noiseB, segs:p.segs.length, roomDb: p.roomDb != null ? p.roomDb : -999, bed: bedOut(p.bed, p.bedListen),
+    mixLen: p.mixLen(), bedClip: bedBoard && bedBoardProject === p.id ? bedBoard.span : 0});
 }
 function closeProject(){
   stopPlay();
@@ -1609,7 +1929,7 @@ const AX = window.AX = {
     saveSettings(); } catch(e){} },
   resetSettings: () => { const intro = !!settings.introDone; settings = Object.assign({}, DEF, {introDone:intro}); saveSettings(); return J(settings); },
   busy: () => busy,
-  version: () => "web 0.8.0",
+  version: () => "web 0.9.0",
   hasMic: () => MIC.granted,
   askMic: () => {
     ctx();
@@ -1718,9 +2038,10 @@ const AX = window.AX = {
     stopPlay();
     const p = cur; if(!p || rec) return err('Şu an çalınamaz');
     if(!p.loaded || p.loading || p.needsLoad()){ kickResident(); return err('Ses yükleniyor, birazdan tekrar deneyin'); }
-    const len = p.length(), a = Math.max(0, Math.floor(from)), b = to <= 0 ? len : Math.min(len, Math.floor(to));
+    // 0.9.0: with music (and listening on) playback runs to the mix end (music may go on after the voice)
+    const len = p.bed && p.bedListen ? p.mixLen() : p.length(), a = Math.max(0, Math.floor(from)), b = to <= 0 ? len : Math.min(len, Math.floor(to));
     if(a >= b) return err('Çalınacak ses yok');
-    const pl = player = new Player(playReader(p), p.sr, a, b, playDone);   // 0.8.0: with a bed, the mix
+    const pl = player = new Player(playReader(p), p.sr, a, b, playDone);   // with music, the mix
     pl.start();
     return J({ok:true});
   },
@@ -1982,9 +2303,9 @@ const AX = window.AX = {
       } else e.read(r[0], out, 0, n);
       await prog(1);
       let br = {read: (pos, o, off, c) => { const src = previewOrig ? orig : out; for(let i = 0; i < c; i++){ const x = pos + i; o[off + i] = x >= 0 && x < n ? src[x] : 0; } }};
-      // 0.8.0: with a bed the preview plays the mix too (voice only while listening is off)
-      const pb = cur.bed, pbs = pb ? cur.sources.get(pb.src) : null;
-      if(pb && pbs){ const bm = new BedMix(br, r[0], cur.length(), pb, pbs, sr, false); bm.listen = cur.bedListen; br = bm; }
+      // with music the preview plays the mix too (voice only while listening is off)
+      const pb = cur.bed;
+      if(pb){ const bm = new BedMix(br, r[0], pb, new Map(cur.sources), sr, false); bm.listen = cur.bedListen; br = bm; }
       // playback starts once the job has finished (startJob stops playback on entry)
       setTimeout(() => {
         stopPlay();
@@ -2043,23 +2364,36 @@ const AX = window.AX = {
     return fxJob('chain', 'Zincir uygulanıyor', name ? 'Zincir: ' + name : 'Zincir', a, b, steps);
   },
   importDrop: file => AX.importBlob(file),
-  // ---- 0.8.0: altlık müzik izi (docs/KOPRU-YENI.md "0.8.0") ----
-  bedImport: () => {
+  // ---- müzik izi (docs/KOPRU-YENI.md "0.8.0" and "0.9.0") ----
+  /** no argument / no "at": the picked file replaces the track (like 0.8.0). '{"at":T}': the file becomes a new clip at T
+   *  (with no music yet: the first-import rule); no room there -> {ok:false} before the picker opens */
+  bedImport: json => {
+    let j = null;
+    if(json != null && json !== ''){ try { j = JSON.parse(json); } catch(e){ j = null; } }
+    const withAt = isObj(j) && 'at' in j;
     if(!Premium.has('altlik')) return Premium.locked('altlik');
     if(!cur) return err('Proje açık değil');
-    const g = guard(); if(g) return err(g);
-    filePicker('audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg,.opus,.aif,.aiff,.caf', file => AX.bedImportBlob(file), () => emit('job', {op:'bedImport', ok:false, cancelled:true}));
+    if(withAt){ if(busy || rec) return err('Şu an yapılamaz'); }
+    else { const g = guard(); if(g) return err(g); }
+    const at = withAt ? Math.max(0, jround(jNum(j.at, 0))) : null;
+    const pre = bedImportCheck(at); if(pre) return pre;
+    bedImportAt = at;
+    filePicker('audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg,.opus,.aif,.aiff,.caf', file => { const a = bedImportAt; bedImportAt = null; AX.bedImportBlob(file, a); },
+      () => { bedImportAt = null; emit('job', {op:'bedImport', ok:false, cancelled:true}); });
     return J({ok:true});
   },
   /** music file -> mono at the project rate (WAV: read as is, then the core's resampler like Android; other formats:
-   *  the browser decoder at the project rate), stored as a project source; one history step "Altlık eklendi" */
-  bedImportBlob: file => {
+   *  the browser decoder at the project rate), stored as a project source; one history step. at == null: the track is
+   *  replaced ("Müzik eklendi"); else a new clip at `at` ("Müzik parçası eklendi"; no music yet: first-import rule) */
+  bedImportBlob: (file, at) => {
     if(!Premium.has('altlik')) return Premium.locked('altlik');
     if(!cur) return err('Proje açık değil');
     if(!file) return err('Dosya yok');
+    at = at == null ? null : Math.max(0, jround(+at || 0));
+    const pre = bedImportCheck(at); if(pre) return pre;
     setTimeout(() => emit('busy', {}), 0);
     const p = cur;
-    return startJob('bedImport', 'Altlık içe aktarılıyor', async () => {
+    return startJob('bedImport', 'Müzik içe aktarılıyor', async () => {
       await prog(0.01);
       const sr = p.sr, info = await wavProbe(file).catch(() => null);
       const tmp = new Source(p.nextSrc++);   // like Project.newBedSource (ids shared with voice sources)
@@ -2079,37 +2413,87 @@ const AX = window.AX = {
         fin.finish(); tmp.chunks = [];
       }
       if(cur !== p) throw new Cancelled();
+      const nm = file.name || 'Müzik', out = {};
+      let nb, label;
+      if(at != null && p.bed){
+        let r; try { r = BedOps.add(p.bed, fin.id, nm, fin.len, at, p.sr, () => p.nextClipId()); } catch(e){ throw new Error(e.message); }
+        nb = r.bed; label = 'Müzik parçası eklendi'; out.ids = r.ids; out.shrunk = !!r.extra.shrunk;
+      } else { nb = bedFirst(p.nextClipId(), fin.id, nm, fin.len, p.length()); label = 'Müzik eklendi'; out.ids = [nb.clips[0].id]; }
+      stopPlay();
       p.sources.set(fin.id, fin);
-      const nb = bedFresh(fin.id, file.name || 'Altlık', fin.len);
-      p.commitBed('Altlık eklendi', nb); p.saveSoon(); refreshStorage();
-      return {bed: bedOut(p.bed, p.bedListen)};
+      p.commitBed(label, nb); p.saveSoon(); refreshStorage();
+      return Object.assign({bed: bedOut(p.bed, p.bedListen)}, out);
     });
   },
   bedImportDrop: file => AX.bedImportBlob(file),
-  /** partial settings; one history step "Altlık ayarı" only if a value really changed; "listen" stays out of history */
+  /** track-level settings (gainDb, duck); one history step "Müzik izi ayarı" only if a value really changed; "listen"
+   *  stays out of history; clip fields (offset, loop, fades) are ignored -> bedOp clip/move */
   bedSet: json => {
     const g = guard(); if(g) return err(g);
-    const p = cur; if(!p.bed) return err('Altlık yok');
+    const p = cur; if(!p.bed) return err('Müzik yok');
     if(!Premium.has('altlik')) return Premium.locked('altlik');
     let j; try { j = JSON.parse(json); } catch(e){ j = null; }
-    if(!j || typeof j !== 'object' || Array.isArray(j)) return err('Geçersiz ayar');
+    if(!isObj(j)) return err('Geçersiz ayar');
     if('listen' in j) setBedListen(jBool(j.listen, p.bedListen));
     const nb = bedWith(p.bed, j);
-    if(!bedSame(nb, p.bed)){ stopPlay(); p.commitBed('Altlık ayarı', nb); }
+    if(!bedSame(nb, p.bed)){ stopPlay(); p.commitBed('Müzik izi ayarı', nb); }
     return done({bed: bedOut(p.bed, p.bedListen)});
   },
   bedRemove: () => {
     const g = guard(); if(g) return err(g);
-    const p = cur; if(!p.bed) return err('Altlık yok');
-    stopPlay(); p.commitBed('Altlık kaldırıldı', null);
+    const p = cur; if(!p.bed) return err('Müzik yok');
+    stopPlay(); p.commitBed('Müzik izi kaldırıldı', null);
     return done({bed: null});
+  },
+  /** 0.9.0 clip operations (split/delete/copy/paste/move/trim/clip), Engine.bedOp: every change is one history step;
+   *  the same result -> "changed": false and no step. Reply: state() + {ok, op, changed, ids, bed, ...} */
+  bedOp: json => {
+    const g = guard(); if(g) return err(g);
+    const p = cur;
+    let j; try { j = JSON.parse(json == null || json === '' ? '{}' : json); } catch(e){ j = null; }
+    if(!isObj(j)) j = {};
+    const op = jStr(j.op, '');
+    if(!(op === 'delete' || op === 'copy') && !Premium.has('altlik')) return Premium.locked('altlik');
+    const sr = p.sr, id = jInt(j.clip, 0), hasRange = 'a' in j && 'b' in j, ids = () => p.nextClipId();
+    let a = jround(jNum(j.a, 0)), b = jround(jNum(j.b, 0));
+    if(hasRange && b < a){ const t = a; a = b; b = t; }
+    let r, label;
+    try {
+      switch(op){
+        case 'split': r = BedOps.split(p.bed, id, jround(jNum(j.at, -1)), sr, ids); label = 'Müzik böl'; break;
+        case 'delete': r = (id > 0 || !hasRange) ? BedOps.deleteClip(p.bed, id) : BedOps.deleteRange(p.bed, a, b, sr, ids); label = 'Müzik sil'; break;
+        case 'copy': {
+          const bd = (id > 0 || !hasRange) ? BedOps.copyClip(p.bed, id) : BedOps.copyRange(p.bed, a, b, sr);
+          bedBoard = bd; bedBoardProject = p.id;
+          return done({op: 'copy', changed: false, n: bd.clips.length, span: bd.span, bed: bedOut(p.bed, p.bedListen)});
+        }
+        case 'paste': {
+          const bd = p.id === bedBoardProject ? bedBoard : null;
+          if(bd) for(const c of bd.clips) if(!p.sources.get(c.src)) throw bErr('Panodaki müziğin dosyası artık yok');
+          r = BedOps.paste(p.bed, bd, jround(jNum(j.at, 0)), sr, ids); label = 'Müzik yapıştır'; break;
+        }
+        case 'move': r = BedOps.move(p.bed, id, jround(jNum(j.pos, 0))); label = 'Müzik taşı'; break;
+        case 'trim': r = BedOps.trim(p.bed, id, jStr(j.edge, ''), jround(jNum(j.to, 0)), sr); label = 'Müzik kırp'; break;
+        case 'clip': r = BedOps.clip(p.bed, id, j, sr); label = 'Müzik parça ayarı'; break;
+        default: return err('Bilinmeyen müzik işlemi');
+      }
+    } catch(e){ if(e instanceof BedErr) return err(e.message); throw e; }
+    if(r.changed && !bedSame(r.bed, p.bed)){ stopPlay(); p.commitBed(label, r.bed); }
+    else r.changed = false;
+    return done(Object.assign(r.extra, {op, changed: r.changed, ids: r.ids, bed: bedOut(p.bed, p.bedListen)}));
   },
   bedGet: () => cur ? J({bed: bedOut(cur.bed, cur.bedListen), ok:true}) : err('Proje açık değil'),
   bedListen: on => { if(!cur) return err('Proje açık değil'); setBedListen(!!on); return J({ok:true, listen: !!on}); },
+  /** heard track sum (clip gain, fades, micro fades, track gain, ducking; no voice), AX.peaks format; 0 outside [0, mixLen) */
   bedPeaks: (start, spp, cols) => {
+    const p = cur; if(!p || cols <= 0 || !p.bed) return '';
+    return b64i16(bedPeaksOf(p.edl(), p.bed, p.sources, p.sr, start, Math.max(0.001, spp), Math.min(cols, 8192), p.mixLen()));
+  },
+  /** one clip's content (no ducking) from `from` samples after the clip start; "" if there is no such clip */
+  bedClipPeaks: (clipId, from, spp, cols) => {
     const p = cur; if(!p || cols <= 0) return '';
-    const bed = p.bed, s = bed ? p.sources.get(bed.src) : null; if(!bed || !s) return '';
-    return b64i16(bedPeaksOf(p.edl(), bed, s, p.sr, start, Math.max(0.001, spp), Math.min(cols, 8192)));
+    const i = p.bed ? bedIndexOf(p.bed, clipId) : -1; if(i < 0) return '';
+    return b64i16(bedClipPeaksOf(p.bed, i, p.sources, p.sr, from, Math.max(0.001, spp), Math.min(cols, 8192)));
   },
   // ---- 0.8.0: premium layer (off on the web; ?premiumtest=1 = developer test toggle) ----
   premium: () => J(Premium.state()),
@@ -2222,11 +2606,13 @@ const AX = window.AX = {
     let o; try { o = JSON.parse(optsJson); } catch(e){ return err('Geçersiz seçenek'); }
     const f32 = o.fmt === 'wav32' || o.fmt === 'wav32f';   // "wav32" (Android name) = "wav32f": 32-bit float, never clipped
     if(f32 && !Premium.has('wav32')) return Premium.locked('wav32');
-    const r = fullIfEmpty(o.a || 0, o.b || 0); if(r[1] <= r[0]) return err('Dışa aktarılacak ses yok');
+    // 0.9.0: with music the range goes up to the mix length (music may go on after the voice)
+    const withBed = !!cur.bed && jBool(o.bed, true);
+    const r = withBed ? mixRange(+o.a || 0, +o.b || 0) : fullIfEmpty(o.a || 0, o.b || 0); if(r[1] <= r[0]) return err('Dışa aktarılacak ses yok');
     return startJob('export', 'Dışa aktarılıyor', async () => {
       const fmt = o.fmt || 'wav16', name = safeName(o.name || cur.name), outSr = +o.outSr > 0 ? +o.outSr : cur.sr;
-      // 0.8.0: with a bed the mix is exported ("bed": false = voice only); independent of the listen switch
-      const ep = cur, eb = ep.bed, ebs = eb ? ep.sources.get(eb.src) : null, ebm = eb && ebs && jBool(o.bed, true) ? new BedMix(ep.edl(), 0, ep.length(), eb, ebs, ep.sr, false) : null;
+      // with music the mix is exported ("bed": false = voice only); independent of the listen switch
+      const ep = cur, eb = ep.bed, ebm = eb && withBed ? new BedMix(ep.edl(), 0, eb, ep.sources, ep.sr, false) : null;
       const er = ebm || ep.edl();
       try {
       if(/^wav/.test(fmt)){
@@ -2274,7 +2660,7 @@ const AX = window.AX = {
 };
 
 // test hook (tools/wasm/webtest/bed.js): only with ?axtest=1 in the address
-try { if(/[?&]axtest=1(&|$)/.test(location.search)) AX.__t = {BedMix, playReader: () => playReader(cur), cur: () => cur, axExp, player: () => player}; } catch(e){}
+try { if(/[?&]axtest=1(&|$)/.test(location.search)) AX.__t = {BedMix, BedOps, playReader: () => playReader(cur), cur: () => cur, axExp, player: () => player, sinHalfPi, bedMicro, bedSmooth, bedFromLegacy, bedFromJson, bedOut}; } catch(e){}
 
 // =====================================================================================
 // boot: load the project index, then start the UI

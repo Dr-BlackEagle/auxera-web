@@ -658,6 +658,62 @@ input[type=range]::-webkit-slider-thumb{width:24px;height:24px;margin-top:-10px}
 .ptag.in{position:static;display:inline-block;margin-left:6px;vertical-align:1px}
 .pbox{display:flex;gap:12px;align-items:flex-start;padding:12px;border-radius:14px;background:rgba(255,196,77,.08);border:1px solid rgba(255,196,77,.35);line-height:1.5}
 .pbox>.ic{color:var(--amber);width:26px;height:26px;margin-top:1px}
+
+/* ===== 0.9.0: müzik izi (tek iz, çok parça), dalga yanı görünüm şeridi, telefonda tek satır araçlar ===== */
+/* C: ×1 / Kaydır / Spektrum dalganın üstünde değil, dB sütununun sağındaki dar şeritte (her düzende, ≥ 48 px) */
+.wavebox{flex-direction:column}
+.wbody{flex:1;min-height:0;display:flex}
+.vstrip{width:52px;flex:none;display:flex;flex-direction:column;align-items:center;gap:4px;padding:2px 0;background:var(--bg);border-left:1px solid var(--line);min-height:0;overflow:hidden}
+.vstrip .pill{width:48px;height:48px;min-width:0;padding:0;flex:none;flex-direction:column;gap:2px;border-radius:12px;font-size:10px;line-height:1.1;background:none;border:0;backdrop-filter:none;color:#c3c8d2;white-space:nowrap}
+.vstrip .pill .ic{width:18px;height:18px}
+.vstrip .pill.on{background:var(--wave);color:#0d0e12}
+.vstrip .pill:active{background:var(--raise2)}
+.coach{right:10px}
+/* B: müzik izi: konuşma dalgasının altında gerçek iz; müzik yoksa yer kaplamaz */
+.bedrow{height:auto;flex:0 1 88px;min-height:56px;border-top:1px solid var(--line)}
+.wcol.hasbed .wrow{flex:1 0 140px}
+.bedlane{cursor:default;touch-action:none;background:#0b0c10}
+.bedhd{width:46px;flex:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;color:#a796e6;background:var(--bg);border-left:1px solid var(--line);font-size:10px;padding:0}
+.bedhd .ic{width:17px;height:17px}
+.bedlane.off+.bedhd{color:var(--dim)}
+/* seçili iz: sol kenar çizgisi + başlık rengi; seçili olmayan iz soluk */
+#editor.hasbed .wave::after{content:"";position:absolute;inset:0;pointer-events:none;z-index:1;box-shadow:inset 3px 0 0 var(--wave),inset 0 0 0 1px rgba(47,224,192,.35)}
+#editor.hasbed .dbhead{color:var(--wave)}
+#editor.trk-bed .wave::after{box-shadow:none}
+#editor.trk-bed .dbhead{color:var(--muted)}
+#editor.trk-bed #waveCv{opacity:.5}
+#editor.trk-bed .bedlane{box-shadow:inset 3px 0 0 #a796e6,inset 0 0 0 1px rgba(167,150,230,.6)}
+#editor.trk-bed .bedhd{background:#a796e6;color:#14161c;font-weight:650}
+/* müzik izi seçiliyken sekme çubuğunun yerinde başlık */
+.mhead{display:flex;align-items:center;gap:6px;margin:10px 12px 0;padding:4px;min-height:54px;border-radius:22px;background:rgba(167,150,230,.10);border:1px solid rgba(167,150,230,.35)}
+.mhback{display:flex;align-items:center;gap:4px;height:48px;min-width:48px;padding:0 12px 0 6px;border-radius:18px;background:var(--raise);border:1px solid var(--line2);font-size:13px;color:var(--text);flex:none}
+.mhback .ic{width:18px;height:18px}
+.mhback:active{background:var(--raise2)}
+.mht{flex:1;min-width:0;display:flex;align-items:center;gap:8px;color:#c9b8ff}
+.mht .ic{width:18px;height:18px;flex:none}
+.mht div{min-width:0;line-height:1.2}
+.mht b{display:block;font-size:14px;font-weight:650;color:var(--text)}
+.mht small{display:block;font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tool.mus .ic{color:#a796e6}
+/* A: telefon (kısa kenar < 600 px): her sekmede tek satır, yana kaydırılır; son görünen araç yarım kalır (genişlik JS'te
+   --tw), sağda araç kaldıkça kenar hafifçe solar, sona gelince solma kalkar; sola kaydırılınca sol kenar da solar. */
+@media (max-width:599.98px),(max-height:599.98px){
+  .toolrow{display:flex;overflow-x:auto;overflow-y:hidden;gap:0;padding:6px 4px 6px;grid-template-rows:none;touch-action:pan-x;overscroll-behavior-x:contain;scrollbar-width:none;flex:none;align-content:normal}
+  .toolrow .tool{flex:0 0 var(--tw,80px);width:var(--tw,80px);height:58px;min-height:48px;gap:4px;padding:0 2px;font-size:11px}
+  .toolrow .tool span{white-space:normal;overflow-wrap:anywhere;line-height:1.08;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .toolrow.fr{-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 24px),rgba(0,0,0,.28));mask-image:linear-gradient(to right,#000 calc(100% - 24px),rgba(0,0,0,.28))}
+  .toolrow.fl{-webkit-mask-image:linear-gradient(to right,rgba(0,0,0,.28),#000 24px);mask-image:linear-gradient(to right,rgba(0,0,0,.28),#000 24px)}
+  .toolrow.fl.fr{-webkit-mask-image:linear-gradient(to right,rgba(0,0,0,.28),#000 24px,#000 calc(100% - 24px),rgba(0,0,0,.28));mask-image:linear-gradient(to right,rgba(0,0,0,.28),#000 24px,#000 calc(100% - 24px),rgba(0,0,0,.28))}
+}
+/* telefon yatay: araçlar tek satır olunca sağ sütunda yer açılır; yakınlaştırma satırı oraya geçer, dalga ve müzik izi
+   sol sütunun tüm yüksekliğini alır */
+@media (orientation:landscape) and (max-height:599.98px){
+  #editor{grid-template-rows:auto auto minmax(0,1fr) auto auto;grid-template-areas:"info top" "over tools" "wave tools" "wave zoom" "wave trans"}
+  .tools{min-height:0;overflow:hidden}
+  .zoom{border-left:1px solid var(--line);background:var(--panel);flex-wrap:wrap;justify-content:center;align-content:flex-end;overflow:visible;gap:4px 6px;padding:4px 8px 2px}
+  .zoom .zb{height:44px}
+  .mhead{margin:6px 8px 0;min-height:52px}
+}
 </style>
 <style>body{-webkit-touch-callout:none}textarea,input,select{font-size:16px}</style>
 </head>
@@ -686,6 +742,7 @@ input[type=range]::-webkit-slider-thumb{width:24px;height:24px;margin-top:-10px}
     <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 15V3.5"/><path d="m7.5 8 4.5-4.5L16.5 8"/><path d="M5 12v6.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V12"/></symbol>
     <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
     <symbol id="i-more" viewBox="0 0 24 24"><circle cx="12" cy="5.5" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="18.5" r="1.6" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-split" viewBox="0 0 24 24"><path d="M12 3v18"/><path d="M3 8h5v8H3M21 8h-5v8h5"/></symbol>
     <symbol id="i-cut" viewBox="0 0 24 24"><circle cx="6.5" cy="17.5" r="2.8"/><circle cx="17.5" cy="17.5" r="2.8"/><path d="M8.6 15.6 18 4M15.4 15.6 6 4"/></symbol>
     <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2"/><path d="M15.5 8.5V6A2 2 0 0 0 13.5 4H6a2 2 0 0 0-2 2v7.5a2 2 0 0 0 2 2h2.5"/></symbol>
     <symbol id="i-paste" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="16" rx="2"/><path d="M9 5V3.8A.8.8 0 0 1 9.8 3h4.4a.8.8 0 0 1 .8.8V5"/><path d="M9 11h6M9 15h4"/></symbol>
@@ -784,18 +841,20 @@ input[type=range]::-webkit-slider-thumb{width:24px;height:24px;margin-top:-10px}
   </div>
   <div class="over" id="over"><canvas id="overCv"></canvas></div>
   <div class="wavebox">
+    <div class="mstrip hide" id="mstrip"><svg class="ic flag"><use href="#i-flag"/></svg><span class="mi num" id="mInfo"></span><button id="mPrev" aria-label="Önceki işaret"><svg class="ic"><use href="#i-chl"/></svg></button><button id="mNext" aria-label="Sonraki işaret"><svg class="ic"><use href="#i-chr"/></svg></button><button id="mSel">Bölümü seç</button><button id="mDel" aria-label="İşareti kaldır"><svg class="ic"><use href="#i-x"/></svg></button></div>
+    <button class="sstrip hide" id="sstrip"><svg class="ic"><use href="#i-text"/></svg><span id="sstripTxt"></span></button>
+    <div class="wbody">
     <div class="wcol">
-      <div class="mstrip hide" id="mstrip"><svg class="ic flag"><use href="#i-flag"/></svg><span class="mi num" id="mInfo"></span><button id="mPrev" aria-label="Önceki işaret"><svg class="ic"><use href="#i-chl"/></svg></button><button id="mNext" aria-label="Sonraki işaret"><svg class="ic"><use href="#i-chr"/></svg></button><button id="mSel">Bölümü seç</button><button id="mDel" aria-label="İşareti kaldır"><svg class="ic"><use href="#i-x"/></svg></button></div>
-      <button class="sstrip hide" id="sstrip"><svg class="ic"><use href="#i-text"/></svg><span id="sstripTxt"></span></button>
       <div class="rrow"><div class="ruler" id="ruler"><canvas id="rulerCv"></canvas></div><button class="dbhead num" id="vmVal" aria-label="Seviye / clip">dB</button></div>
       <div class="wrow">
         <div class="wave" id="wave"><canvas id="waveCv" role="img" aria-label="Dalga formu"></canvas>
-          <div class="vz"><button class="pill" id="vzBtn" aria-label="Dikey yakınlaştırma"><svg class="ic" style="width:15px;height:15px"><use href="#i-vz"/></svg><span id="vzTxt">×1</span></button><button class="pill" id="panBtn" aria-label="Kaydırma modu" aria-pressed="false"><svg class="ic" style="width:18px;height:18px"><use href="#i-hand"/></svg><span>Kaydır</span></button><button class="pill" id="specBtn" aria-label="Spektral görünüm" aria-pressed="false"><svg class="ic" style="width:18px;height:18px"><use href="#i-spec"/></svg><span>Spektrum</span></button></div>
           <div class="empty-wave hide" id="emptyWave"><div>Henüz ses yok.<div class="ew-btns"><button class="btn pri" id="ewRec"><svg class="ic"><use href="#i-rec"/></svg>Kayda başla</button><button class="btn" id="ewScript"><svg class="ic"><use href="#i-text"/></svg>Önce metin ekle</button></div><small>Metin eklerseniz kayıt ekranında teleprompter olarak akar.</small></div></div>
         </div>
         <div class="dbcol"><canvas id="dbCv"></canvas></div>
       </div>
-      <div class="bedrow hide" id="bedRow"><div class="bedlane" id="bedLane" role="button" tabindex="0" aria-label="Altlık müzik izi · ayarları aç"><canvas id="bedCv"></canvas><span class="bedlbl" id="bedLbl"></span></div><div class="bedhd" aria-hidden="true"><svg class="ic"><use href="#i-music"/></svg></div></div>
+      <div class="bedrow hide" id="bedRow"><div class="bedlane" id="bedLane" role="group" tabindex="0" aria-label="Müzik izi"><canvas id="bedCv"></canvas></div><button class="bedhd" id="bedHd" aria-label="Müzik izini seç"><svg class="ic"><use href="#i-music"/></svg><span>Müzik</span></button></div>
+    </div>
+    <div class="vstrip" id="vstrip"><button class="pill" id="vzBtn" aria-label="Dikey yakınlaştırma"><svg class="ic"><use href="#i-vz"/></svg><span id="vzTxt">×1</span></button><button class="pill" id="panBtn" aria-label="Kaydırma modu" aria-pressed="false"><svg class="ic"><use href="#i-hand"/></svg><span>Kaydır</span></button><button class="pill" id="specBtn" aria-label="Spektral görünüm" aria-pressed="false"><svg class="ic"><use href="#i-spec"/></svg><span>Spektrum</span></button></div>
     </div>
   </div>
   <div class="zoom">
@@ -813,6 +872,7 @@ input[type=range]::-webkit-slider-thumb{width:24px;height:24px;margin-top:-10px}
       <button data-t="master">Mastering</button>
       <i class="lens" aria-hidden="true"></i>
     </div>
+    <div class="mhead hide" id="mhead"><button class="mhback" id="mhBack" aria-label="Konuşma izine dön"><svg class="ic"><use href="#i-chl"/></svg><span>Konuşma</span></button><div class="mht"><svg class="ic"><use href="#i-music"/></svg><div><b>Müzik izi</b><small id="mhSub"></small></div></div></div>
     <div class="toolrow" id="toolrow"></div>
   </div>
   <div class="trans">
@@ -923,7 +983,8 @@ const S = {
   playing:false, ppos:-1, vz:1, tab:'clean',
   breath:null,             // {regions:[{a,b,on}], idx}
   settings:{}, jobCb:null, permCb:null,
-  marks:[], mIdx:-1, markSel:null, pan:false, busy:false, ab:false, hq:''
+  marks:[], mIdx:-1, markSel:null, pan:false, busy:false, ab:false, hq:'',
+  track:'voice', bclip:null, bboard:null   // 0.9.0: seçili iz ('voice' | 'bed'), seçili müzik parçası, müzik panosu
 };
 function loadSettings(){ S.settings = J(AX.settings()) || {}; }
 
@@ -932,7 +993,7 @@ function loadSettings(){ S.settings = J(AX.settings()) || {}; }
 // görünmez. Kilitli özellik listesi tek yerde; motorun {"ok":false,"premium":"<özellik>"} yanıtı da aynı sayfayı açar.
 // =====================================================================================
 const PREMIUM_FEATURES = {
-  altlik:'Altlık müzik',
+  altlik:'Müzik izi',
   zincirKaydet:'Kendi zincirini kaydetme',
   mmse:'Müzikal gürültüyü azaltma (MMSE)',
   wav32:'32-bit float dışa aktarma'
@@ -1042,11 +1103,13 @@ function setState(st){
   $('eSub').textContent = (S.sr/1000).toString().replace('.',',')+' kHz · '+(st.bps===4?'32-bit':'16-bit')+' · '+fmtDur(S.len, S.sr);
   $('eUndo').disabled = !st.canUndo; $('eRedo').disabled = !st.canRedo;
   $('emptyWave').classList.toggle('hide', S.len>0);
-  if(S.cursor > S.len) S.cursor = S.len;
-  if(S.sel){ S.sel.a = Math.min(S.sel.a, S.len); S.sel.b = Math.min(S.sel.b, S.len); if(S.sel.b-S.sel.a < 1) S.sel=null; }
   overDirty = true;
   loadMarks();
   bedLoad(st);
+  if('bedClip' in st) S.bboard = st.bedClip > 0 ? {len:st.bedClip} : null;   // müzik panosu açıklığı (0 = boş)
+  const tl = S.track==='bed' ? tlLen() : S.len;   // müzik izinde imleç/seçim konuşmanın sonundan öteye gidebilir
+  if(S.cursor > tl) S.cursor = tl;
+  if(S.sel){ S.sel.a = Math.min(S.sel.a, tl); S.sel.b = Math.min(S.sel.b, tl); if(S.sel.b-S.sel.a < 1) S.sel=null; }
   updateButtons();
 }
 function loadMarks(){
@@ -1166,8 +1229,10 @@ function updateButtons(){
   $('tPunch').disabled = !has;
   document.querySelectorAll('[data-need]').forEach(b=>{
     const n = b.dataset.need;
-    b.disabled = (n==='audio' && !has) || (n==='sel' && !sel) || (n==='clip' && !(S.st && S.st.clip>0));
+    b.disabled = (n==='audio' && !has) || (n==='sel' && !sel) || (n==='clip' && !(S.st && S.st.clip>0))
+      || (n==='bclip' && !(sel || clipById(S.bclip))) || (n==='bone' && !curClip()) || (n==='bboard' && !S.bboard) || (n==='bsplit' && !splitTarget());
   });
+  bedHead();
   $('zSel').disabled = !sel;
   updateInfo();
 }
@@ -1235,7 +1300,7 @@ const TOOLS = {
     {id:'deess', l:'Sert S', i:'deess', need:'audio', acc:1, fn:()=>sheetDeess()},
     {id:'loud', l:'LUFS', i:'lufs', need:'audio', acc:1, fn:()=>sheetLoud()},
     {id:'dc', l:'DC ofset', i:'dc', need:'audio', acc:1, fn:()=>sheetDc()},
-    {id:'bed', l:'Altlık müzik', i:'music', need:'audio', acc:1, prem:'altlik', avail:()=>BED_API, fn:()=>sheetBed()},
+    {id:'bed', l:'Müzik izi', i:'music', need:'audio', acc:1, prem:'altlik', avail:()=>BED_API, fn:()=>bedTool()},
   ]
 };
 const TOOL_HELP = {
@@ -1256,23 +1321,71 @@ const TOOL_HELP = {
   chain:'Kayıtlı işlem sırasını (ör. DC → EQ → Dinamik → Sert S → LUFS) tek dokunuşla, tek geri alma adımı olarak uygular.',
   declip:'Aşırı yüklenip düz kesilmiş tepeleri bulup yeniden çizer; gerekirse kazancı sığacak kadar düşürür.',
   dc:'Dalganın sıfır çizgisinden kaymasını (DC ofset) giderir.',
-  bed:'Konuşmanın altına müzik ekler: seviye, döngü, yumuşak giriş/çıkış ve konuşurken otomatik kısma. Ham kayıt değişmez.'
+  bed:'Konuşmanın altına müzik izi ekler (varsa müzik izini seçer): parçaları bölün, taşıyın, kırpın; konuşurken otomatik kısılır. Ham kayıt değişmez.',
+  bsplit:'Müzik parçasını imleçte ikiye böler; ses değişmez.', bdel:'Seçili parçayı (ya da müzik izindeki zaman seçimini) siler; boşluk kapanmaz.',
+  bcopy:'Seçili parçayı (ya da seçim aralığını) müzik panosuna kopyalar.', bpaste:'Müzik panosunu imlece yapıştırır; komşu parçaya çarparsa kısaltılır.',
+  bgain:'Seçili parçanın seviyesi (iz seviyesi Ayarlar’da).', bfin:'Seçili parçanın başında yumuşak giriş.', bfout:'Seçili parçanın sonunda yumuşak çıkış.',
+  bset:'Müzik izi: iz seviyesi, otomatik kısma, dinleme, döngü, dosya ekleme/değiştirme, izi kaldırma.'
 };
-const toolsOf = tab => TOOLS[tab].filter(t=>!t.avail || t.avail());
-function renderTools(){
+// 0.9.0: müzik izi seçiliyken araç satırında yalnız bunlar (sekme çubuğunun yerinde "Müzik izi" başlığı)
+const MUSIC_TOOLS = [
+  {id:'bsplit', l:'Böl', i:'split', need:'bsplit', mus:1, fn:()=>bedSplit()},
+  {id:'bdel', l:'Sil', i:'trash', need:'bclip', mus:1, fn:()=>bedDelete()},
+  {id:'bcopy', l:'Kopyala', i:'copy', need:'bclip', mus:1, fn:()=>bedCopy()},
+  {id:'bpaste', l:'Yapıştır', i:'paste', need:'bboard', mus:1, fn:()=>bedPaste()},
+  {id:'bgain', l:'Seviye', i:'gain', need:'bone', mus:1, fn:()=>sheetClipGain()},
+  {id:'bfin', l:'Yumuşak giriş', i:'fin', need:'bone', mus:1, fn:()=>sheetClipFade('in')},
+  {id:'bfout', l:'Yumuşak çıkış', i:'fout', need:'bone', mus:1, fn:()=>sheetClipFade('out')},
+  {id:'bset', l:'Ayarlar', i:'sliders', need:'', mus:1, fn:()=>sheetBed()},
+];
+// Telefonda (kısa kenar < 600 px) sekme başına sıra: en çok kullanılan solda. Tablet/masaüstü TOOLS sırasını korur.
+const PHONE_ORDER = {
+  edit:['cut','del','copy','paste','crop','shrink','gap','script'],
+  clean:['noise','click','breath','mute','heal','hum','declip','spot'],
+  level:['norm','gain','fin','fout','meter'],
+  master:['chain','loud','eq','dyn','deess','bed','dc']
+};
+const PHONE = matchMedia('(max-width:599.98px),(max-height:599.98px)');
+const toolsOf = tab => {
+  const l = TOOLS[tab].filter(t=>!t.avail || t.avail()), o = PHONE.matches && PHONE_ORDER[tab];
+  return o ? l.slice().sort((a, b)=>(o.indexOf(a.id)+1 || 99) - (o.indexOf(b.id)+1 || 99)) : l;
+};
+const curTools = ()=> S.track==='bed' && S.bed ? MUSIC_TOOLS : toolsOf(S.tab);
+/** Telefonda araç genişliği: satıra n + ½ araç sığar (son görünen araç yarım kalır); hepsi sığıyorsa eşit paylaşılır. */
+function toolFit(){
   const row = $('toolrow');
-  row.innerHTML = toolsOf(S.tab).map(t=>`<button class="tool ${t.acc?'acc':''}" data-tool="${t.id}" ${t.need?`data-need="${t.need}"`:''} title="${esc(TOOL_HELP[t.id]||'')}">${ic(t.i)}<span>${t.l}</span>${t.prem?Premium.tag(t.prem):''}</button>`).join('');
+  if(!PHONE.matches){ row.style.removeProperty('--tw'); row.classList.remove('fl', 'fr'); return; }
+  const n = row.children.length, cs = getComputedStyle(row), pl = parseFloat(cs.paddingLeft)||0, pr = parseFloat(cs.paddingRight)||0;
+  const cw = row.clientWidth - pl; if(!n || cw <= 0) return;
+  const k = Math.max(1, Math.round(cw/80 - 0.5));
+  const w = (cw - pr)/n >= 64 ? (cw - pr)/n : Math.max(48, cw/(k + 0.5));   // hepsi rahat sığıyorsa kaydırma yok
+  row.style.setProperty('--tw', w.toFixed(2)+'px');
+  toolFade();
+}
+function toolFade(){
+  const row = $('toolrow'); if(!PHONE.matches) return;
+  const max = row.scrollWidth - row.clientWidth;
+  row.classList.toggle('fl', row.scrollLeft > 1); row.classList.toggle('fr', max > 1 && row.scrollLeft < max - 1);
+}
+$('toolrow').addEventListener('scroll', toolFade, {passive:true});
+PHONE.addEventListener && PHONE.addEventListener('change', ()=>renderTools());
+function renderTools(){
+  const row = $('toolrow'), bed = S.track==='bed' && !!S.bed;
+  $('tabs').classList.toggle('hide', bed); $('mhead').classList.toggle('hide', !bed);
+  row.innerHTML = curTools().map(t=>`<button class="tool ${t.acc?'acc':''} ${t.mus?'mus':''}" data-tool="${t.id}" ${t.need?`data-need="${t.need}"`:''} title="${esc(TOOL_HELP[t.id]||'')}">${ic(t.i)}<span>${t.l}</span>${t.prem?Premium.tag(t.prem):''}</button>`).join('');
+  row.scrollLeft = 0;   // sekme (ya da iz) değişince satır başa döner
+  toolFit();
   row.querySelectorAll('.tool').forEach(b=>{
     let lp = 0, long = false;
     b.addEventListener('pointerdown', ()=>{ long = false; clearTimeout(lp); lp = setTimeout(()=>{ long = true; vib(); toast(TOOL_HELP[b.dataset.tool]||'', 3600); }, 520); });
     const end = ()=>clearTimeout(lp);
     b.addEventListener('pointerup', end); b.addEventListener('pointerleave', end); b.addEventListener('pointercancel', end);
     b.addEventListener('contextmenu', e=>e.preventDefault());
-    b.onclick = ()=>{ if(long){ long = false; return; } const t = TOOLS[S.tab].find(x=>x.id===b.dataset.tool); stopPlay(); if(t.prem && t.id!=='bed' && Premium.gate(t.prem)) return; t.fn(); };
+    b.onclick = ()=>{ if(long){ long = false; return; } const t = curTools().find(x=>x.id===b.dataset.tool); if(!t) return; stopPlay(); if(t.prem && t.id!=='bed' && Premium.gate(t.prem)) return; t.fn(); };
   });
   document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on', b.dataset.t===S.tab));
   updateButtons();
-  const L = document.querySelector('#tabs .lens'); if(L && !L.style.width) requestAnimationFrame(()=>placeLens(S.tab, false));
+  const L = document.querySelector('#tabs .lens'); if(L && (!L.style.width || L.style.width==='0px') && !bed) requestAnimationFrame(()=>placeLens(S.tab, false));
 }
 $('tabs').onclick = e=>{ if(lensDrag.suppress){ lensDrag.suppress = false; return; } const b = e.target.closest('button'); if(!b) return; selectTab(b.dataset.t); };
 // --- neon lens: glass highlight that stretches toward the new tab, then settles; drag a finger along the bar to slide it ---
@@ -1320,7 +1433,7 @@ function edit(op){
   let r;
   if(op==='cut') r = AX.cut(s.a, s.b);
   else if(op==='copy'){ r = AX.copy(s.a, s.b); const o = J(r); if(o && o.ok!==false){ setState(o); toast('Kopyalandı · '+fmtDur(o.clip, S.sr)); updateButtons(); } else toast((o&&o.error)||'Kopyalanamadı'); return; }
-  else if(op==='paste') r = s ? AX.paste(s.a, s.b) : AX.paste(S.cursor, S.cursor);
+  else if(op==='paste') r = s ? AX.paste(s.a, s.b) : AX.paste(vCur(), vCur());
   else if(op==='del') r = AX.del(s.a, s.b);
   else if(op==='crop') r = AX.crop(s.a, s.b);
   else if(op==='mute') r = AX.mute(s.a, s.b);
@@ -1349,6 +1462,7 @@ function resize(){
   dcv.width = Math.round(dcv.clientWidth*dpr); dcv.height = Math.round(dcv.clientHeight*dpr);
   const bc = $('bedCv'); bc.width = Math.round(bc.clientWidth*dpr); bc.height = Math.round(bc.clientHeight*dpr);
   overDirty = true; peaksCache = null; bedCache = null;
+  toolFit();
   clampView();
   vmDraw();
   wideVars();
@@ -1358,13 +1472,13 @@ function resize(){
 const EDGE = 20;
 function edgeW(){ return Math.max(W - 2*EDGE, W*0.5); }
 function minSpp(){ return S.sr*0.05/W; }   // en yakın görünüm: ekranda ~50 ms
-function maxSpp(){ return Math.max(S.len, S.sr*10) / edgeW() * 1.02; }
+function maxSpp(){ return Math.max(tlLen(), S.sr*10) / edgeW() * 1.02; }
 function clampView(){
   S.spp = clamp(S.spp, minSpp(), maxSpp());
   const vis = W*S.spp, m = EDGE*S.spp;
-  const maxStart = Math.max(-m, S.len - vis*0.5);
-  S.start = clamp(S.start, Math.min(-m, S.len + m - vis), maxStart);
-  if(S.len + 2*m <= vis) S.start = -m;
+  const L = tlLen(), maxStart = Math.max(-m, L - vis*0.5);   // görünüm: konuşma ve müzik izinin uzun olanı
+  S.start = clamp(S.start, Math.min(-m, L + m - vis), maxStart);
+  if(L + 2*m <= vis) S.start = -m;
 }
 /** Dikey ölçek (×1 … ×16): kıstırma hareketi ara değer de verebilir. */
 function setVz(v){ S.vz = clamp(v, 1, 16); $('vzTxt').textContent = '×'+(Math.round(S.vz*10)/10).toString().replace('.', ','); draw(); }
@@ -1604,6 +1718,7 @@ function localY(e){ const r = wcv.getBoundingClientRect(); return e.clientY - r.
 function freqAtY(y){ const h = wcv.getBoundingClientRect().height, nyq = S.sr/2, t = 1 - clamp(y/h, 0, 1); return SPEC_FMIN*Math.pow(nyq/SPEC_FMIN, t); }
 wave.addEventListener('pointerdown', e=>{
   if(e.target.closest && e.target.closest('button')) return;
+  if(S.track!=='voice') selectTrack('voice');   // dokunulan iz seçilir
   wave.setPointerCapture(e.pointerId);
   ptrs.set(e.pointerId, {x:localX(e), y:e.clientY});
   if(ptrs.size===2){
@@ -1940,7 +2055,7 @@ function beginRecord(mode){
   const s = selOrNull();
   let a, b;
   if(mode==='punch'){ a = s? s.a : S.cursor; b = s? s.b : -1; }
-  else { a = S.cursor; b = a; }
+  else { a = vCur(); b = a; }
   const prep = mode==='insert' && S.settings.prep!==false;
   const r = J(prep ? AX.recPrepare(a) : AX.recStart(mode, a, b));
   if(!r || r.ok===false){ toast((r&&r.error)||'Kayıt başlatılamadı', 3500); return; }
@@ -2331,7 +2446,7 @@ $('eName').onclick = $('eNameL').onclick = ()=>{ if(S.st) renameDialog(S.st.id, 
 $('eBack').onclick = ()=>goHome();
 function goHome(){ if(S.busy){ toast('İşlem bitince çıkabilirsiniz (ya da üstteki × ile iptal edin)', 3200); return; } stopPlay(); closeSheet(); AX.close(); S.st=null; S.breath=null; scriptSent=[]; renderHome(); showScreen('home'); }
 $('eMore').onclick = ()=>popMenu($('eMore'), [
-  ...(BED_API ? [{label:(S.bed ? 'Altlık müzik ayarları' : 'Altlık müzik ekle')+(Premium.locked('altlik') && !S.bed ? ' · Premium' : ''), icon:'music', fn:()=>sheetBed()}] : []),
+  ...(BED_API ? [{label:(S.bed ? 'Müzik izi ayarları' : 'Müzik ekle')+(Premium.locked('altlik') && !S.bed ? ' · Premium' : ''), icon:'music', fn:()=>sheetBed()}] : []),
   {label:'Metin (teleprompter)', icon:'text', fn:()=>sheetScript()},
   {label:'İmlece hata işareti koy', icon:'flag', fn:()=>{ if(S.len<=0) return; S.marks = J(AX.addMark(S.cursor)) || []; S.mIdx = S.marks.indexOf(S.cursor); mstripUpd(); draw(); toast('İşaret eklendi'); }},
   ...(S.marks.length ? [{label:'Tüm işaretleri sil ('+S.marks.length+')', icon:'trash', fn:()=>confirmDialog('İşaretler silinsin mi?', S.marks.length+' hata işareti kaldırılacak. Ses değişmez.', 'Sil', ()=>{ S.marks = J(AX.clearMarks())||[]; S.mIdx=-1; mstripUpd(); draw(); })}] : []),
@@ -2596,7 +2711,7 @@ function sheetSilence(){
     <div class="seg" id="gSeg"><button data-v="250">0,25 sn</button><button data-v="500" class="on">0,5 sn</button><button data-v="1000">1 sn</button><button data-v="2000">2 sn</button></div>
     <div class="btns"><button class="btn pri" id="gOk">Ekle</button></div>`);
   let ms = 500; segBind('gSeg', v=>ms=+v);
-  $('gOk').onclick = ()=>{ const p = selOrNull()? S.sel.a : S.cursor; closeSheet(); applyResult(J(AX.insertSilence(p, ms)), 'Boşluk eklendi'); };
+  $('gOk').onclick = ()=>{ const p = selOrNull()? S.sel.a : vCur(); closeSheet(); applyResult(J(AX.insertSilence(p, ms)), 'Boşluk eklendi'); };
 }
 
 // ---- normalize ----
@@ -3154,7 +3269,8 @@ const KEYS_HELP = [
   ['Ctrl+Z', 'Geri al'], ['Ctrl+Shift+Z / Ctrl+Y', 'Yinele'], ['Delete', 'Seçimi sil'], ['Ctrl+X / C / V', 'Kes / kopyala / yapıştır'],
   ['Ctrl+A', 'Tümünü seç'], ['Esc', 'Paneli kapat, çalmayı durdur, seçimi kaldır'], ['+ / −', 'Yakınlaştır / uzaklaştır'], ['0', 'Tümünü göster'],
   ['Home / End', 'Başa / sona'], ['← / →', 'İmleci kaydır (Shift: seçimi genişlet, Alt: ince)'], ['Tekerlek', 'Yatay kaydır'],
-  ['Ctrl + tekerlek', 'Fare konumunda yakınlaştır'], ['Shift + tekerlek', 'Dikey ölçek'], ['B', 'Altlığı dinle: aç / kapat'], ['?', 'Bu liste']
+  ['Ctrl + tekerlek', 'Fare konumunda yakınlaştır'], ['Shift + tekerlek', 'Dikey ölçek'], ['B', 'Müzik izini dinle: aç / kapat'], ['S', 'Müzik izinde: imleçte böl'],
+  ['Delete / Ctrl+C / V', 'Seçili ize uygulanır (müzik izi seçiliyse parça ya da seçim)'], ['?', 'Bu liste']
 ];
 function showKeys(){
   openSheet('Klavye kısayolları', `<div class="keys">${KEYS_HELP.map(k=>`<kbd>${esc(k[0])}</kbd><span>${esc(k[1])}</span>`).join('')}</div>
@@ -3188,11 +3304,17 @@ document.addEventListener('keydown', e=>{
     else if(lk==='m' && !mod) hit(()=>$('rvMark').click());
     return;
   }
-  if(k==='Escape'){ if(closeDialog() || closeMenu() || closeSheet()){ e.preventDefault(); return; } if(S.playing) return hit(stopPlay); if(S.sel) return hit(()=>{ S.sel = null; S.fsel = null; updateButtons(); draw(); }); return; }
+  if(k==='Escape'){ if(closeDialog() || closeMenu() || closeSheet()){ e.preventDefault(); return; } if(S.playing) return hit(stopPlay); if(S.sel) return hit(()=>{ S.sel = null; S.fsel = null; updateButtons(); draw(); });
+    if(S.track==='bed') return hit(()=>{ if(S.bclip!=null){ S.bclip = null; updateButtons(); draw(); } else selectTrack('voice'); }); return; }
   if($('dlg') || $('menu')) return;
   if(k==='?' ){ return hit(showKeys); }
   if(S.screen!=='editor' || !S.st) return;
-  const s = selOrNull();
+  const s = selOrNull(), mus = S.track==='bed' && !!S.bed;   // kısayollar seçili ize uygulanır
+  if(mus && !S.busy){
+    if(mod && !e.altKey && !e.shiftKey){ if(lk==='c') return hit(bedCopy); if(lk==='v') return hit(bedPaste); if(lk==='x') return hit(()=>toast('Müzik izinde kesme yok · Kopyala ve Sil kullanın')); }
+    if(!mod && !e.altKey && (k==='Delete' || k==='Backspace')) return hit(bedDelete);
+    if(!mod && !e.altKey && lk==='s') return hit(bedSplit);
+  }
   if(mod && !e.altKey){
     if(lk==='z' && !e.shiftKey) return hit(()=>{ if(!$('eUndo').disabled) $('eUndo').click(); });
     if((lk==='z' && e.shiftKey) || lk==='y') return hit(()=>{ if(!$('eRedo').disabled) $('eRedo').click(); });
@@ -3208,7 +3330,8 @@ document.addEventListener('keydown', e=>{
   if(lk==='r') return hit(()=>startRecord('insert'));
   if(lk==='p') return hit(()=>{ if(!$('tPunch').disabled) startRecord('punch'); });
   if(lk==='m') return hit(()=>{ if(S.len<=0) return; S.marks = J(AX.addMark(S.cursor)) || []; S.mIdx = S.marks.indexOf(S.cursor); mstripUpd(); draw(); toast('İşaret eklendi'); });
-  if(lk==='b' && !e.shiftKey) return hit(()=>{ if(S.bed) bedListen(S.bed.listen===false); else if(BED_API) toast('Altlık müzik yok · Mastering › Altlık müzik ile ekleyin'); });
+  if(lk==='b' && !e.shiftKey) return hit(()=>{ if(S.bed) bedListen(S.bed.listen===false); else if(BED_API) toast('Müzik izi yok · Mastering › Müzik izi ile ekleyin'); });
+  if(lk==='s' && !e.shiftKey && S.bed) return hit(()=>toast('Böl müzik izinde çalışır · önce müzik izine dokunun'));
   if((k==='Delete' || k==='Backspace') && s) return hit(()=>edit('del'));
   if(k==='+' || k==='=') return hit(()=>zoomAt(0.5));
   if(k==='-' || k==='_') return hit(()=>zoomAt(2));
@@ -3297,90 +3420,364 @@ function fitIfSmall(){ if(W*S.spp > S.len*1.05 || S.start > S.len) fit(); }
 })();
 
 // =====================================================================================
-// altlık müzik izi (0.8.0) — köprü: docs/ALTLIK-PREMIUM.md. Konuşma izi hiç değişmez; altlık yalnızca çalarken ve
-// dışa aktarırken karışır. Her kesinleşen ayar değişikliği motor tarafında tek geçmiş adımıdır.
+// müzik izi (0.9.0: tek iz, çok parça) — köprü: docs/MUZIK-IZI-090.md, docs/KOPRU-YENI.md. Konuşma izi hiç değişmez;
+// müzik yalnızca çalarken ve dışa aktarırken karışır. Her kesinleşen işlem motor tarafında tek geçmiş adımıdır
+// (sürüklemede yalnızca bırakınca). Önizlemedeki sınırlar motorun kurallarıyla aynı; son söz motorun (dönen bed).
 // =====================================================================================
 const BED_API = !!(AX.bedImport && AX.bedSet && AX.bedRemove);
-const BED_DEF = {gainDb:-14, offset:0, loop:true, fadeIn:1, fadeOut:2, listen:true, duck:{on:true, amountDb:-10, thrDb:-40, atk:80, rel:600, look:120}};
+const BED_OPS = !!AX.bedOp;
+const BED_DEF = {gainDb:-14, listen:true, duck:{on:true, amountDb:-10, thrDb:-40, atk:80, rel:600, look:120}};
+const CLIP_DEF = {gainDb:0, fadeIn:0, fadeOut:0, loop:false, srcStart:0};
+const BED_SNAP_PX = 10, BED_EDGE_PX = 12;
+const bedMin = ()=>Math.round(S.sr*0.05);   // en kısa parça 50 ms
 let bedCache = null;
 S.bed = null; S.bedRev = 0;
-function bedFull(b){ if(!b) return null; const o = Object.assign({}, BED_DEF, b); o.duck = Object.assign({}, BED_DEF.duck, b.duck||{}); return o; }
-/** Durumdaki altlığı okur: state JSON'unda "bed" alanı varsa ondan, yoksa AX.bedGet(). */
+/** Köprü bağdaştırıcısı: müzik izi çağrıları yalnızca burada (motor biçimi değişirse tek yer). */
+const BedApi = {
+  op(o){
+    if(!BED_OPS) return {ok:false, error:'Bu sürümde müzik parçası işlemleri yok'};
+    let r = null; try{ r = J(AX.bedOp(JSON.stringify(o))); }catch(e){ r = null; }
+    return r || {ok:false, error:'Motor yanıt vermedi'};
+  },
+  /** at verilirse yeni parça olarak imlece; yoksa 0.8.0 davranışı (iz yeniden kurulur). */
+  imp(at){ return J(at==null ? AX.bedImport() : AX.bedImport(JSON.stringify({at:Math.max(0, Math.round(at))}))); },
+  /** Tek parçanın içeriği (parça seviyesi + fade, kısma yok), parçanın kendi başından `from` örnek sonra. */
+  clipPeaks(id, from, spp, cols){ if(!AX.bedClipPeaks) return null; try{ const s = AX.bedClipPeaks(id, from, spp, cols); return s ? b64s(s) : null; }catch(e){ return null; } },
+  /** İz toplamı (seviye, fade, iz seviyesi, kısma) — bedClipPeaks yoksa (eski motor) kullanılır. */
+  peaks(start, spp, cols){ try{ const s = AX.bedPeaks && AX.bedPeaks(start, spp, cols); return s ? b64s(s) : null; }catch(e){ return null; } }
+};
+/** state().bed → arayüz modeli. 0.8.0 biçimi (clips yok) tek parçaya çevrilir (motorun eski proje kuralıyla aynı). */
+function bedNorm(b){
+  if(!b) return null;
+  const o = Object.assign({}, BED_DEF, b); o.duck = Object.assign({}, BED_DEF.duck, b.duck||{});
+  if(!Array.isArray(b.clips)){
+    const off = b.offset||0, srcLen = b.len||0, pos = Math.max(0, off), ss = Math.max(0, -off), loop = b.loop!==false;
+    let len = Math.max(0, S.len - pos); if(!loop) len = Math.min(len, Math.max(0, srcLen - ss));
+    o.clips = len > 0 ? [{id:'c0', src:b.src, name:b.name||'Müzik', srcLen, srcStart:ss, pos, len, loop, gainDb:0,
+      fadeIn:b.fadeIn==null ? 1 : b.fadeIn, fadeOut:b.fadeOut==null ? 2 : b.fadeOut}] : [];
+    o.legacy = true;
+  } else o.clips = b.clips.map(c=>Object.assign({}, CLIP_DEF, c)).sort((x, y)=>x.pos - y.pos);
+  return o;
+}
+const clipEnd = c=>c.pos + c.len;
+function bedClips(){ return S.bed ? S.bed.clips : []; }
+function clipById(id){ return id==null ? null : bedClips().find(c=>c.id===id) || null; }
+function clipAt(t){ return bedClips().find(c=>t >= c.pos && t < clipEnd(c)) || null; }
+function bedEnd(){ return bedClips().reduce((m, c)=>Math.max(m, clipEnd(c)), 0); }
+/** Zaman çizelgesi uzunluğu: konuşma ya da son müzik parçasının sonu (çalma/dışa aktarma uzunluğu da bu). */
+function tlLen(){ return Math.max(S.len, bedEnd(), (S.st && S.bed && S.st.mixLen) || 0); }   // state().mixLen
+/** Konuşma işlemleri için imleç (müzik izinde imleç konuşmanın sonundan öteye geçebilir). */
+function vCur(){ return Math.min(S.cursor, S.len); }
+/** Seviye / yumuşak giriş-çıkış / döngü hedefi: seçili parça, yoksa imleçteki, yoksa tek parça. */
+function curClip(){ return clipById(S.bclip) || clipAt(S.cursor) || (bedClips().length===1 ? bedClips()[0] : null); }
+function splitTarget(){
+  const t = S.cursor, m = bedMin(), ok = c=>c && t - c.pos >= m && clipEnd(c) - t >= m;
+  const c = clipById(S.bclip); return ok(c) ? c : ok(clipAt(t)) ? clipAt(t) : null;
+}
+function neighbours(c){ const cs = bedClips(), i = cs.findIndex(k=>k.id===c.id); return {prev:i > 0 ? cs[i-1] : null, next:i >= 0 && i < cs.length-1 ? cs[i+1] : null}; }
+/** Motorla aynı sınırlar: üst üste binme yok, 0'ın solu yok, döngü kapalıysa kaynak sınırı, en az 50 ms. */
+function bedLimits(c, kind){
+  const {prev, next} = neighbours(c), lo = prev ? clipEnd(prev) : 0, hi = next ? next.pos : Infinity, m = bedMin();
+  if(kind==='move') return [lo, hi - c.len];
+  if(kind==='l') return [Math.max(lo, c.loop ? -Infinity : c.pos - c.srcStart), clipEnd(c) - m];
+  return [c.pos + m, Math.min(hi, c.loop ? Infinity : c.pos + (c.srcLen - c.srcStart))];
+}
+/** Yapışma hedefleri: imleç, öbür parçaların kenarları, seçim uçları, 0. */
+function snapCands(c){ const o = [0, S.cursor], s = selOrNull(); if(s) o.push(s.a, s.b); for(const k of bedClips()) if(k.id!==c.id) o.push(k.pos, clipEnd(k)); return o; }
+function snapDelta(edges, cands){
+  const thr = BED_SNAP_PX*S.spp; let best = 0, bd = Infinity, at = null;
+  for(const t of edges) for(const k of cands){ const d = k - t; if(Math.abs(d) < bd){ bd = Math.abs(d); best = d; at = k; } }
+  return bd <= thr ? {d:best, at} : {d:0, at:null};
+}
+/** Durumdaki müzik izini okur: state JSON'unda "bed" alanı varsa ondan, yoksa AX.bedGet(). */
 function bedLoad(st){
   if(!BED_API){ S.bed = null; bedUi(); return; }
   let b;
   if(st && 'bed' in st) b = st.bed;
   else { const r = AX.bedGet ? J(AX.bedGet()) : null; b = r ? r.bed : null; }
   const key = JSON.stringify(b||null);
-  if(key !== S.bedKey){ S.bedKey = key; S.bed = bedFull(b); S.bedRev++; bedCache = null; }
+  if(key !== S.bedKey){ S.bedKey = key; S.bed = bedNorm(b); S.bedRev++; bedCache = null; }
+  if(S.bclip!=null && !clipById(S.bclip)) S.bclip = null;
   bedUi();
+}
+/** Dokunulan iz seçilir; araçlar yalnızca seçili ize uygulanır. */
+function selectTrack(t){
+  if(t==='bed' && !S.bed) t = 'voice';
+  if(S.track===t) return;
+  S.track = t;
+  if(t==='voice'){ if(S.cursor > S.len) S.cursor = S.len; if(S.sel){ S.sel.b = Math.min(S.sel.b, S.len); if(S.sel.b - S.sel.a < 1) S.sel = null; } }
+  bedUi(); renderTools(); if(t==='voice') requestAnimationFrame(()=>placeLens(S.tab, false)); draw();
+}
+function bedTool(){ if(S.bed){ stopPlay(); selectTrack('bed'); toast('Müzik izi seçildi · parçaya dokunun, sürükleyin, kenarından kırpın', 3000); } else sheetBed(); }
+function bedHead(){
+  const el = $('mhSub'); if(!el || !S.bed) return;
+  const c = clipById(S.bclip), s = selOrNull(), n = bedClips().length;
+  el.textContent = s ? 'Seçim · '+fmtDur(s.b - s.a, S.sr) : c ? c.name+' · '+fmtDur(c.len, S.sr) : n+' parça · '+fmtDur(bedEnd(), S.sr);
 }
 function bedUi(){
   const row = $('bedRow'), show = !!S.bed && S.screen==='editor';
-  if(row.classList.contains('hide') === show){ row.classList.toggle('hide', !show); if(S.screen==='editor') requestAnimationFrame(()=>{ resize(); draw(true); }); }
+  if(row.classList.contains('hide') === show){
+    row.classList.toggle('hide', !show); row.parentElement.classList.toggle('hasbed', show);
+    if(S.screen==='editor') requestAnimationFrame(()=>{ resize(); draw(true); });
+  }
+  if(!S.bed && S.track==='bed'){ S.track = 'voice'; S.bclip = null; renderTools(); requestAnimationFrame(()=>placeLens(S.tab, false)); }
+  const ed = $('editor'); ed.classList.toggle('hasbed', !!S.bed); ed.classList.toggle('trk-bed', !!S.bed && S.track==='bed');
   const tb = $('tBed'); tb.classList.toggle('hide', !S.bed);
   if(!S.bed) return;
   const on = S.bed.listen !== false;
   tb.classList.toggle('off', !on); tb.setAttribute('aria-pressed', on); $('tBedIc').setAttribute('href', on ? '#i-music' : '#i-musicoff');
-  tb.setAttribute('aria-label', on ? 'Altlık duyuluyor · kapat' : 'Altlık kapalı · aç');
+  tb.setAttribute('aria-label', on ? 'Müzik duyuluyor · kapat' : 'Müzik kapalı · aç');
   $('bedLane').classList.toggle('off', !on);
-  const l = $('bedLbl'); l.classList.toggle('off', !on);
-  l.textContent = 'Altlık ' + dbs(S.bed.gainDb) + ' dB' + (S.bed.duck.on ? ' · kısma' : '') + (on ? '' : ' · sessiz');
-  $('bedLane').title = (S.bed.name||'Altlık müzik') + ' · ayarlar için dokunun';
+  $('bedLane').setAttribute('aria-label', 'Müzik izi · '+bedClips().length+' parça · iz seviyesi '+dbs(S.bed.gainDb)+' dB'+(S.bed.duck.on ? ' · otomatik kısma' : '')+(on ? '' : ' · sessiz'));
+  $('bedHd').setAttribute('aria-pressed', S.track==='bed');
+  bedHead();
 }
-/** Şerit: altlığın (seviye ve kısma uygulanmış) tepe zarfı, konuşmayla aynı zaman ölçeğinde; yükseklik dB ölçeğinde
- *  (−48…0 dBFS) — böylece hem seviye hem kısma çukurları ince şeritte görünür. Düz, tek renk. */
+/** Metni genişliğe sığacak kadar … ile kısaltır (sıkıştırmaz). */
+function fitText(c, t, w){ if(c.measureText(t).width <= w) return t; let a = 0, b = t.length; while(a < b){ const m = (a + b + 1) >> 1; if(c.measureText(t.slice(0, m)+'…').width <= w) a = m; else b = m - 1; } return a ? t.slice(0, a)+'…' : ''; }
+let bg = null;   // müzik izinde sürükleme: {mode:'move'|'trim'|'sel', hit, prev, snapAt}
+/** Müzik izi: parça kutuları (seçili parça vurgulu, aralar boş), içinde parçanın dalgası (doğrusal, düz tek renk),
+ *  parça adı, yumuşak giriş/çıkış eğimi, zaman seçimi, imleç ve çalma konumu. */
 function paintBed(){
   if(!S.bed || $('bedRow').classList.contains('hide')) return;
   const cv = $('bedCv'), c = cv.getContext('2d'), cw = cv.width, ch = cv.height;
   if(!cw || !ch) return;
   c.clearRect(0, 0, cw, ch);
-  const x0 = Math.max(0, Math.floor(xOf(0)*dpr)), x1 = Math.min(cw, Math.ceil(xOf(S.len)*dpr));
-  const sppDev = S.spp/dpr, key = S.start.toFixed(3)+'|'+sppDev.toFixed(6)+'|'+cw+'|'+S.len+'|'+S.bedRev;
-  if(!bedCache || bedCache.key !== key){ let d = null; try{ d = AX.bedPeaks ? b64s(AX.bedPeaks(S.start, sppDev, cw)) : null; }catch(e){ d = null; } bedCache = {key, d}; }
-  const d = bedCache.d, mid = ch/2, half = ch/2 - 2*dpr, on = S.bed.listen !== false;
-  c.fillStyle = on ? '#8f7fd0' : '#3f3b52';
-  if(d && d.length >= 2*cw){
-    for(let i=x0;i<x1;i++){
-      const a = Math.max(Math.abs(d[2*i]), Math.abs(d[2*i+1]))/32767;
-      if(a <= 0) continue;
-      const h = clamp((20*Math.log10(a) + 48)/48, 0, 1)*half;
-      if(h >= 0.5) c.fillRect(i, mid - h, 1, Math.max(1, 2*h));
+  const on = S.bed.listen !== false, act = S.track==='bed', s = selOrNull(), sppDev = S.spp/dpr;
+  if(!bedCache || bedCache.rev !== S.bedRev || bedCache.spp !== sppDev || bedCache.cw !== cw) bedCache = {rev:S.bedRev, spp:sppDev, cw, m:new Map()};
+  // eski motor (bedClipPeaks yok): izin toplam zarfı bir kez alınır, parça kutularının içine çizilir
+  let trk = null;
+  if(!AX.bedClipPeaks){ const k = 'T'+S.start.toFixed(3); trk = bedCache.m.get(k); if(trk===undefined){ trk = BedApi.peaks(S.start, sppDev, cw); bedCache.m.clear(); bedCache.m.set(k, trk); } }
+  if(s && act){ const a = xOf(s.a)*dpr, b = xOf(s.b)*dpr; c.fillStyle = 'rgba(120,150,255,0.20)'; c.fillRect(a, 0, Math.max(1, b-a), ch); }
+  const pad = 3*dpr, top = pad, hh = ch - 2*pad, lbl = hh >= 46*dpr ? 15*dpr : 0, wTop = top + lbl, wH = hh - lbl - 2*dpr, mid = wTop + wH/2 + dpr;
+  c.font = `600 ${11*dpr}px system-ui,sans-serif`; c.textBaseline = 'middle';
+  for(const k0 of bedClips()){
+    const drag = bg && bg.prev && bg.prev.id===k0.id, k = drag ? Object.assign({}, k0, bg.prev) : k0;
+    const x0 = xOf(k.pos)*dpr, x1 = xOf(k.pos + k.len)*dpr; if(x1 < 0 || x0 > cw) continue;
+    const w = Math.max(2, x1 - x0), sel = act && !s && k.id===S.bclip;
+    c.fillStyle = !on ? 'rgba(110,110,130,0.12)' : sel ? 'rgba(167,150,230,0.26)' : 'rgba(143,127,208,0.13)';
+    c.beginPath(); c.roundRect ? c.roundRect(x0, top, w, hh, 6*dpr) : c.rect(x0, top, w, hh); c.fill();
+    // dalga
+    const a = Math.max(0, Math.floor(x0)), b = Math.min(cw, Math.ceil(x1));
+    if(b > a){
+      c.save(); c.beginPath(); c.rect(x0, top, w, hh); c.clip();
+      c.fillStyle = !on ? '#4a4660' : sel ? '#d0c4ff' : '#a796e6';
+      if(trk){
+        for(let i=a;i<b;i++){ const v = Math.max(Math.abs(trk[2*i]||0), Math.abs(trk[2*i+1]||0))/32767; if(v <= 0) continue;
+          const h = clamp((20*Math.log10(v) + 48)/48, 0, 1)*wH/2; if(h >= 0.5) c.fillRect(i, mid - h, 1, Math.max(1, 2*h)); }
+      } else {
+        // parçanın kendi başına göre sütun dizini (sürüklemede de önbellek tutar); sol kırpmada içerik kayar
+        const shift = drag ? (bg.prev.shift||0) : 0, rel = S.start + a*sppDev - k.pos + shift, f0 = Math.floor(rel/sppDev), n = b - a + 1;
+        const key = k.id+'|'+f0+'|'+n; let d = bedCache.m.get(key);
+        if(d===undefined){ if(bedCache.m.size > 64) bedCache.m.clear(); d = BedApi.clipPeaks(k0.id, f0*sppDev, sppDev, n); bedCache.m.set(key, d); }
+        if(d){ const g = wH/2/32767*Math.min(10, Math.pow(10, -(S.bed.gainDb||0)/20)), off = f0 - Math.floor(rel/sppDev);
+          for(let i=0;i<n && a+i<b;i++){ const j = i + off; if(j < 0 || 2*j+1 >= d.length) continue;
+            const mn = Math.max(-wH/2, d[2*j]*g), mx = Math.min(wH/2, d[2*j+1]*g); c.fillRect(a+i, mid - mx, 1, Math.max(1, mx - mn)); } }
+        else c.fillRect(a, Math.round(mid), b - a, Math.max(1, dpr));
+      }
+      // yumuşak giriş/çıkış eğimi
+      const fi = (k.fadeIn||0)*S.sr/S.spp*dpr, fo = (k.fadeOut||0)*S.sr/S.spp*dpr;
+      c.strokeStyle = 'rgba(255,255,255,0.55)'; c.lineWidth = 1.2*dpr;
+      if(fi >= 2){ c.beginPath(); c.moveTo(x0, top + hh); c.lineTo(x0 + Math.min(fi, w), wTop); c.stroke(); }
+      if(fo >= 2){ c.beginPath(); c.moveTo(x1 - Math.min(fo, w), wTop); c.lineTo(x1, top + hh); c.stroke(); }
+      // ad
+      if(lbl && w > 30*dpr){ c.fillStyle = sel ? '#ffffff' : on ? '#d6d0ee' : '#6b6880'; c.fillText(fitText(c, k.name||'Müzik', w - 14*dpr), x0 + 7*dpr, top + 8*dpr); }
+      c.restore();
     }
-  } else c.fillRect(x0, Math.round(mid), Math.max(0, x1-x0), Math.max(1, dpr));
-  const s = selOrNull();
-  if(s){ const a = xOf(s.a)*dpr, b = xOf(s.b)*dpr; c.fillStyle = 'rgba(120,150,255,0.17)'; c.fillRect(a, 0, Math.max(1, b-a), ch); }
+    // kenar
+    c.strokeStyle = sel ? '#e2daff' : on ? 'rgba(167,150,230,0.55)' : 'rgba(120,120,140,0.4)'; c.lineWidth = (sel ? 2 : 1)*dpr;
+    c.beginPath(); c.roundRect ? c.roundRect(x0 + c.lineWidth/2, top + c.lineWidth/2, w - c.lineWidth, hh - c.lineWidth, 6*dpr) : c.rect(x0, top, w, hh); c.stroke();
+    if(sel && w > 24*dpr){ c.fillStyle = '#e2daff'; for(const x of [x0 + 3*dpr, x1 - 6*dpr]) c.fillRect(x, mid - 9*dpr, 3*dpr, 18*dpr); }   // tutma yerleri
+  }
+  if(s && act){ c.fillStyle = '#8fa6ff'; for(const t of [s.a, s.b]) c.fillRect(Math.round(xOf(t)*dpr)-1, 0, 2, ch); }
+  if(bg && bg.snapAt!=null){ const x = Math.round(xOf(bg.snapAt)*dpr); c.fillStyle = '#ffc44d'; c.fillRect(x - dpr, 0, 2*dpr, ch); }
   const cx = xOf(S.cursor)*dpr; if(cx >= -2 && cx <= cw+2){ c.fillStyle = S.playing ? 'rgba(255,196,77,0.45)' : '#ffc44d'; c.fillRect(Math.round(cx)-1, 0, 2, ch); }
   if(S.playing && S.ppos >= 0){ c.fillStyle = '#ffffff'; c.fillRect(Math.round(xOf(S.ppos)*dpr)-1, 0, 2, ch); }
 }
-$('bedLane').onclick = ()=>{ stopPlay(); sheetBed(); };
-$('bedLane').onkeydown = e=>{ if(e.key==='Enter' || e.key===' '){ e.preventDefault(); e.stopPropagation(); sheetBed(); } };
+// ---- müzik izinde dokunma: dokun = parça seç + imleç; sürükle = taşı; kenardan sürükle = kırp/uzat; boşlukta sürükle
+//      (ya da parçada basılı tutup sürükle, fare: Shift+sürükle) = zaman seçimi. Bırakınca tek bedOp. ----
+(function(){
+  const lane = $('bedLane');
+  const lx = e=>e.clientX - lane.getBoundingClientRect().left;
+  const lt = x=>Math.max(0, Math.round(S.start + x*S.spp));
+  function hitAt(x){
+    let best = null;
+    for(const c of bedClips()){
+      const xa = xOf(c.pos), xb = xOf(clipEnd(c)), ez = Math.min(BED_EDGE_PX, (xb - xa)/3);
+      const out = 8, freeL = !clipAt(c.pos - 1), freeR = !clipAt(clipEnd(c));
+      const dl = x - xa, dr = xb - x;
+      if(dl <= ez && dl >= (freeL ? -out : 0) && (!best || Math.abs(dl) < best.d)) best = {c, edge:'l', d:Math.abs(dl)};
+      if(dr <= ez && dr >= (freeR ? -out : 0) && (!best || Math.abs(dr) < best.d)) best = {c, edge:'r', d:Math.abs(dr)};
+    }
+    if(best) return best;
+    const t = S.start + x*S.spp, c = clipAt(t);
+    return c ? {c, edge:null} : null;
+  }
+  lane.addEventListener('pointerdown', e=>{
+    if(!S.bed) return;
+    if(bg){ bg.cancel = true; bg.prev = null; bg.snapAt = null; draw(); return; }   // ikinci parmak: iptal
+    try{ lane.setPointerCapture(e.pointerId); }catch(_){}
+    if(S.track!=='bed') selectTrack('bed');
+    const x = lx(e);
+    bg = {pid:e.pointerId, x0:x, t0:lt(x), hit:hitAt(x), moved:false, mode:e.shiftKey ? 'sel' : null};
+    if(bg.hit && !bg.hit.edge && !bg.mode){ const b = bg; b.lp = setTimeout(()=>{ if(bg===b && !b.moved){ b.mode = 'sel'; vib(); toast('Zaman seçimi', 1200); } }, 450); }
+  });
+  lane.addEventListener('pointermove', e=>{
+    if(!bg || bg.pid!==e.pointerId || bg.cancel) return;
+    const x = lx(e), dx = x - bg.x0;
+    if(!bg.moved){ if(Math.abs(dx) < 6) return; bg.moved = true; clearTimeout(bg.lp);
+      if(!bg.mode) bg.mode = !bg.hit ? 'sel' : bg.hit.edge ? 'trim' : 'move';
+      if(bg.mode!=='sel'){ S.bclip = bg.hit.c.id; S.sel = null; S.fsel = null; } }
+    if(bg.mode==='sel'){ const t = Math.min(lt(x), Math.max(tlLen(), S.len)); S.sel = {a:Math.min(bg.t0, t), b:Math.max(bg.t0, t)}; S.bclip = null; updateButtons(); draw(); return; }
+    const c = clipById(bg.hit.c.id); if(!c){ bg.cancel = true; return; }
+    const dt = dx*S.spp, cands = snapCands(c);
+    if(bg.mode==='move'){
+      let p = c.pos + dt; const sn = snapDelta([p, p + c.len], cands); p += sn.d;
+      const [lo, hi] = bedLimits(c, 'move'); const q = clamp(Math.round(p), lo, hi);
+      bg.snapAt = sn.at!=null && q===Math.round(p) ? sn.at : null; bg.prev = {id:c.id, pos:q, len:c.len, shift:0};
+    } else if(bg.hit.edge==='l'){
+      let to = c.pos + dt; const sn = snapDelta([to], cands); to += sn.d;
+      const [lo, hi] = bedLimits(c, 'l'); const q = clamp(Math.round(to), lo, hi);
+      bg.snapAt = sn.at!=null && q===Math.round(to) ? sn.at : null; bg.prev = {id:c.id, pos:q, len:clipEnd(c) - q, shift:q - c.pos};
+    } else {
+      let to = clipEnd(c) + dt; const sn = snapDelta([to], cands); to += sn.d;
+      const [lo, hi] = bedLimits(c, 'r'); const q = clamp(Math.round(to), lo, hi);
+      bg.snapAt = sn.at!=null && q===Math.round(to) ? sn.at : null; bg.prev = {id:c.id, pos:c.pos, len:q - c.pos, shift:0};
+    }
+    draw();
+  });
+  const end = e=>{
+    if(!bg || bg.pid!==e.pointerId) return;
+    clearTimeout(bg.lp); const b = bg; bg = null;
+    if(b.cancel){ draw(); return; }
+    if(!b.moved){
+      if(e.type==='pointercancel'){ draw(); return; }
+      S.cursor = b.t0; S.sel = null; S.fsel = null; S.bclip = b.hit ? b.hit.c.id : null;
+      if(S.playing) startPlay(b.t0, 0);
+      updateButtons(); draw(); return;
+    }
+    if(b.mode==='sel'){ if(S.sel && S.sel.b - S.sel.a < 2) S.sel = null; if(S.sel) S.cursor = S.sel.a; updateButtons(); draw(); return; }
+    const p = b.prev, c = p && clipById(p.id); if(!c || e.type==='pointercancel'){ draw(); return; }
+    if(b.mode==='move'){ if(p.pos !== c.pos) bedDo({op:'move', clip:c.id, pos:p.pos}); }
+    else if(b.hit.edge==='l'){ if(p.pos !== c.pos) bedDo({op:'trim', clip:c.id, edge:'l', to:p.pos}); }
+    else if(clipEnd(p) !== clipEnd(c)) bedDo({op:'trim', clip:c.id, edge:'r', to:clipEnd(p)});
+    draw();
+  };
+  lane.addEventListener('pointerup', end); lane.addEventListener('pointercancel', end);
+  lane.addEventListener('wheel', e=>{   // dalgadaki gibi: kaydır / Ctrl ile yakınlaştır
+    e.preventDefault(); const unit = e.deltaMode===1 ? 30 : e.deltaMode===2 ? 300 : 1;
+    if(e.ctrlKey || e.metaKey){ zoomAt(clamp(Math.pow(1.0022, e.deltaY*unit), 0.5, 2), lx(e)); return; }
+    const d = (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY)*unit; S.start += d*S.spp; clampView(); draw();
+  }, {passive:false});
+  lane.addEventListener('keydown', e=>{ if(e.key==='Enter' || e.key===' '){ e.preventDefault(); e.stopPropagation(); selectTrack('bed'); } });
+  $('bedHd').onclick = ()=>{ if(S.track==='bed') sheetBed(); else selectTrack('bed'); };   // başlık: izi seçer (zaman seçimi korunur), seçiliyse Ayarlar
+  $('mhBack').onclick = ()=>selectTrack('voice');
+})();
+/** Tek bedOp = tek geçmiş adımı. Yanıt {ok, bed, ...state} ya da {ok:false, error}. */
+function bedDo(o, msg){
+  if(S.busy){ toast('Bir işlem sürüyor'); return null; }
+  stopPlay();
+  const r = BedApi.op(o);
+  if(Premium.reply(r)){ draw(); return null; }
+  if(!r || r.ok===false){ toast((r && r.error) || 'Yapılamadı', 3200); draw(); return null; }
+  if(r.op==='copy' && r.span > 0) S.bboard = {len:r.span, n:r.n};
+  if(r.bed !== undefined){ S.bedKey = JSON.stringify(r.bed); S.bed = bedNorm(r.bed); S.bedRev++; bedCache = null; }
+  if(r.open) setState(r); else bedUi();
+  if(S.bclip!=null && !clipById(S.bclip)) S.bclip = null;
+  if(msg) toast(msg);
+  vib(); updateButtons(); draw(true);
+  return r;
+}
+function bedSplit(){
+  const c = splitTarget();
+  if(!c){ toast(clipAt(S.cursor) ? 'Parçanın kenarına çok yakın' : 'İmleç bir müzik parçasının üstünde değil'); return; }
+  const r = bedDo({op:'split', clip:c.id, at:Math.round(S.cursor)}, 'Bölündü · ses değişmedi');
+  if(r){ const k = clipById(r.ids && r.ids[1]) || clipAt(S.cursor); if(k) S.bclip = k.id; updateButtons(); draw(); }
+}
+function bedDelete(){
+  const s = selOrNull(), c = clipById(S.bclip);
+  if(s){ if(bedDo({op:'delete', a:s.a, b:s.b}, 'Seçim müzik izinden silindi · boşluk korunur')){ S.sel = null; updateButtons(); draw(); } return; }
+  if(c){ if(bedDo({op:'delete', clip:c.id}, 'Parça silindi · boşluk korunur')){ S.bclip = null; updateButtons(); draw(); } return; }
+  toast('Önce bir parçaya dokunun ya da müzik izinde zaman seçin');
+}
+function bedCopy(){
+  const s = selOrNull(), c = clipById(S.bclip);
+  const o = s ? {op:'copy', a:s.a, b:s.b} : c ? {op:'copy', clip:c.id} : null;
+  if(!o){ toast('Önce bir parçaya dokunun ya da müzik izinde zaman seçin'); return; }
+  const r = bedDo(o);
+  if(r){ if(!S.bboard) S.bboard = {len:r.span || (s ? s.b - s.a : c.len)}; toast('Müzik panosuna kopyalandı · '+fmtDur(S.bboard.len||0, S.sr)); updateButtons(); }
+}
+function bedPaste(){
+  if(!S.bboard){ toast('Müzik panosu boş · önce bir parça kopyalayın'); return; }
+  const at = Math.round(S.cursor), r = bedDo({op:'paste', at});
+  if(!r) return;
+  const k = clipById(r.ids && r.ids[0]) || clipAt(at); if(k){ S.bclip = k.id; S.sel = null; }
+  toast(r.shrunk ? 'Yapıştırıldı · boşluğa sığacak kadar kısaltıldı' : 'Yapıştırıldı', 2600);
+  updateButtons(); draw();
+}
+// parça ayarı (seviye, yumuşak giriş/çıkış, döngü): sürgü sürerken yalnız etiket; bırakınca (ya da 600 ms durunca) tek bedOp
+let clipPend = null, clipT = 0;
+function clipQueue(id, patch, now){
+  clipPend = Object.assign(clipPend && clipPend.clip===id ? clipPend : {op:'clip', clip:id}, patch);
+  clearTimeout(clipT); if(now) clipCommit(); else clipT = setTimeout(clipCommit, 600);
+}
+function clipCommit(){ clearTimeout(clipT); const o = clipPend; clipPend = null; if(o) bedDo(o); }
+const rngHtml = (id, l, min, max, step, v)=>`<div class="row"><label for="${id}">${l}</label><span class="v num" id="${id}V"></span></div><input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${v}">`;
+function clipSheetHead(c){ return `<div class="bedcard">${ic('music')}<div class="bn"><b>${esc(c.name||'Müzik')}</b><small class="num">${fmtT(c.pos, S.sr)} · ${fmtDur(c.len, S.sr)} · yalnızca bu parça</small></div></div>`; }
+function clipPick(){ const c = curClip(); if(!c){ toast('Önce bir müzik parçasına dokunun'); return null; } S.bclip = c.id; updateButtons(); draw(); return c; }
+function clipPlayBtn(c){ $('bcPlay').onclick = ()=>{ clipCommit(); if(S.bed && S.bed.listen===false) bedListen(true); const k = clipById(c.id) || c; startPlay(k.pos, clipEnd(k)); }; }
+function sheetClipGain(){
+  const c = clipPick(); if(!c) return;
+  openSheet('Parça seviyesi', `${clipSheetHead(c)}${rngHtml('bcGain', 'Seviye', -40, 12, 0.5, c.gainDb||0)}
+    <div class="btns"><button class="btn" id="bc0">0 dB</button><button class="btn pri" id="bcPlay">${ic('play')}Dinle</button></div>
+    <div class="hint">İz seviyesi ve otomatik kısma Ayarlar’da; bu ayar yalnızca seçili parçaya uygulanır.</div>`, ()=>clipCommit(), true);
+  bindRange('bcGain', v=>dbs(v)+' dB');
+  const el = $('bcGain'), up = el.oninput; el.oninput = ()=>{ up(); clipQueue(c.id, {gainDb:+el.value}); }; el.onchange = ()=>clipQueue(c.id, {gainDb:+el.value}, true);
+  $('bc0').onclick = ()=>{ el.value = 0; up(); clipQueue(c.id, {gainDb:0}, true); };
+  clipPlayBtn(c);
+}
+function sheetClipFade(kind){
+  const c = clipPick(); if(!c) return;
+  const f = kind==='in' ? 'fadeIn' : 'fadeOut', max = Math.max(0.1, Math.min(30, Math.floor(c.len/S.sr*10)/10));
+  openSheet(kind==='in' ? 'Yumuşak giriş' : 'Yumuşak çıkış', `${clipSheetHead(c)}${rngHtml('bcFade', kind==='in' ? 'Giriş süresi' : 'Çıkış süresi', 0, max, 0.1, Math.min(max, c[f]||0))}
+    <div class="btns"><button class="btn" id="bc0">Yok</button><button class="btn pri" id="bcPlay">${ic('play')}Dinle</button></div>
+    <div class="hint">${kind==='in' ? 'Parçanın başı sessizlikten yumuşakça açılır.' : 'Parçanın sonu yumuşakça kapanır.'} Kenarlarda klik olmaz; bölme yerlerinde ses kesintisiz sürer.</div>`, ()=>clipCommit(), true);
+  bindRange('bcFade', v=>num(v, 1)+' sn');
+  const el = $('bcFade'), up = el.oninput; el.oninput = ()=>{ up(); clipQueue(c.id, {[f]:+el.value}); }; el.onchange = ()=>clipQueue(c.id, {[f]:+el.value}, true);
+  $('bc0').onclick = ()=>{ el.value = 0; up(); clipQueue(c.id, {[f]:0}, true); };
+  clipPlayBtn(c);
+}
 function bedListen(on){
   if(!S.bed) return;
   S.bed.listen = on; try{ AX.bedListen && AX.bedListen(on); }catch(e){}
   S.bedRev++; bedCache = null; bedUi(); draw();
   if($('bdListen')){ $('bdListen').classList.toggle('on', on); $('bdListen').setAttribute('aria-pressed', on); }
-  toast(on ? 'Altlık duyuluyor' : 'Altlık sessiz (yalnızca dinlerken; dışa aktarmayı etkilemez)', 2200);
+  toast(on ? 'Müzik duyuluyor' : 'Müzik sessiz (yalnızca dinlerken; dışa aktarmayı etkilemez)', 2200);
 }
 $('tBed').onclick = ()=>{ if(S.bed) bedListen(S.bed.listen === false); };
-function bedImport(){
+let bedImpAt = null;
+function bedImport(at){
   if(Premium.gate('altlik')) return;
   if(S.busy){ toast('Bir işlem sürüyor'); return; }
   stopPlay();
-  const r = J(AX.bedImport());
+  bedImpAt = at==null ? null : Math.round(at);
+  const r = BedApi.imp(bedImpAt);
   if(Premium.reply(r)) return;
   if(r && r.ok===false){ toast(r.error || 'Dosya seçilemedi', 3500); return; }
-  if(r && r.busy) showBusy();   // 0.8.0 motoru {ok:true} döner; meşguliyet `busy` olayıyla gelir
+  if(r && r.busy) showBusy();   // motor {ok:true} döner; meşguliyet `busy` olayıyla gelir
 }
 function bedImported(ev){
   const b = ev.bed || (ev.result && ev.result.bed);
   const st = J(AX.state()); if(st && st.open) setState(st);
-  if(b && !S.bed){ S.bed = bedFull(b); S.bedKey = JSON.stringify(b); S.bedRev++; bedUi(); }
-  const was = $('sheet').classList.contains('on') && $('shTitle').textContent==='Altlık müzik';
-  toast('Altlık eklendi · seviye '+dbs(S.bed ? S.bed.gainDb : -14)+' dB, konuşurken kısılır. Çalarak dinleyin.', 4200);
-  if(was || !$('sheet').classList.contains('on')) sheetBed();
+  if(b && !S.bed){ S.bed = bedNorm(b); S.bedKey = JSON.stringify(b); S.bedRev++; bedUi(); }
+  const at = bedImpAt; bedImpAt = null;
+  const k = clipById(ev.result && ev.result.ids && ev.result.ids[0]) || (at!=null ? clipAt(at) : null);
+  S.bclip = k ? k.id : null;
+  const t = $('shTitle').textContent, was = $('sheet').classList.contains('on') && (t==='Müzik izi' || t==='Müzik ekle');
+  selectTrack('bed');
+  toast(at!=null ? 'Müzik parçası imlece eklendi' : 'Müzik eklendi · seviye '+dbs(S.bed ? S.bed.gainDb : -14)+' dB, konuşurken kısılır. Çalarak dinleyin.', 4200);
+  if(was) sheetBed();
 }
-// ayar değişikliği: sürgü sürerken yalnızca etiket güncellenir; bırakınca (ya da 600 ms durunca) tek bedSet = tek geçmiş adımı
+// iz ayarı (bedSet: gainDb, duck, listen): sürgü sürerken yalnızca etiket; bırakınca (ya da 600 ms durunca) tek bedSet
 let bedPend = null, bedT = 0;
 function bedQueue(patch, now){
   bedPend = Object.assign(bedPend||{}, patch);
@@ -3395,86 +3792,76 @@ function bedCommit(){
   const wasP = S.playing && S.ppos >= 0 ? S.ppos : -1, wasTo = S.playTo;
   const r = J(AX.bedSet(JSON.stringify(patch)));   // motor çalmayı kendisi durdurur
   if(Premium.reply(r)){ S.bedKey = null; bedLoad(); return; }
-  if(!r || r.ok===false){ toast((r && r.error) || 'Altlık ayarı uygulanamadı', 3500); S.bedKey = null; bedLoad(); if($('bdBox')) sheetBed(); return; }
+  if(!r || r.ok===false){ toast((r && r.error) || 'Müzik izi ayarı uygulanamadı', 3500); S.bedKey = null; bedLoad(); if($('bdBox')) sheetBed(); return; }
   const st = r.open ? r : J(AX.state());   // yanıt state() + {ok, bed}
-  if(r.bed !== undefined){ S.bedKey = JSON.stringify(r.bed); S.bed = bedFull(r.bed); S.bedRev++; bedCache = null; }
+  if(r.bed !== undefined){ S.bedKey = JSON.stringify(r.bed); S.bed = bedNorm(r.bed); S.bedRev++; bedCache = null; }
   if(st && st.open) setState(st); else bedUi();
   if(wasP >= 0){ S.playing = false; cancelAnimationFrame(playRaf); startPlay(wasP, wasTo); }   // tek yeniden başlatma: yeni ayar duyulsun
   else draw();
 }
 function bedRemove(){
-  clearTimeout(bedT); bedPend = null; stopPlay();
+  clearTimeout(bedT); bedPend = null; clipPend = null; stopPlay();
   const r = J(AX.bedRemove());
   if(Premium.reply(r)) return;
-  if(!r || r.ok===false){ toast((r && r.error) || 'Altlık kaldırılamadı', 3500); return; }
+  if(!r || r.ok===false){ toast((r && r.error) || 'Müzik izi kaldırılamadı', 3500); return; }
   const st = r.open ? r : J(AX.state()); S.bedKey = null;
   if(st && st.open) setState(st); else bedLoad();
-  closeSheet(); toast('Altlık kaldırıldı · Geri al ile geri gelir', 3000);
+  closeSheet(); toast('Müzik izi kaldırıldı · Geri al ile geri gelir', 3000);
 }
+/** Müzik yoksa "Müzik ekle"; varsa izin Ayarlar'ı: iz seviyesi, otomatik kısma, dinle, döngü (seçili parça),
+ *  dosya ekle (imlece yeni parça) / değiştir (iz yeniden kurulur), izi kaldır. */
 function sheetBed(){
-  if(!BED_API){ toast('Bu sürümde altlık müzik yok'); return; }
+  if(!BED_API){ toast('Bu sürümde müzik izi yok'); return; }
   if(!S.bed){
     if(Premium.gate('altlik')) return;
     const has = S.len > 0;
-    openSheet('Altlık müzik', `
-      <div class="hint" style="margin-top:0">Konuşmanın altına bir müzik (altlık) ekleyin. Kaydınız değişmez: müzik yalnızca dinlerken ve dışa aktarırken karışır, istediğiniz an kaldırılır.</div>
+    openSheet('Müzik ekle', `
+      <div class="hint" style="margin-top:0">Konuşmanın altına bir müzik izi ekleyin. Kaydınız değişmez: müzik yalnızca dinlerken ve dışa aktarırken karışır, istediğiniz an kaldırılır.</div>
       <div class="choice" style="margin-top:4px">
-        <div class="hint" style="margin:0">• Seviye konuşmanın altında başlar (−14 dB)<br>• Konuşurken kendiliğinden kısılır (otomatik kısma)<br>• Kısa müzik başa sararak konuşma boyunca sürer; sonda yumuşakça biter</div>
+        <div class="hint" style="margin:0">• Seviye konuşmanın altında başlar (−14 dB)<br>• Konuşurken kendiliğinden kısılır (otomatik kısma)<br>• Kısa müzik başa sararak konuşma boyunca sürer; sonra parçaları bölüp taşıyabilir, kırpabilirsiniz</div>
       </div>
-      ${has ? '' : '<div class="hint" style="color:var(--amber)">Önce konuşmayı kaydedin: altlık konuşma boyunca çalar.</div>'}
+      ${has ? '' : '<div class="hint" style="color:var(--amber)">Önce konuşmayı kaydedin: müzik konuşma boyunca çalar.</div>'}
       <div class="btns"><button class="btn pri" id="bdPick" ${has?'':'disabled'}>${ic('folder')}Müzik dosyası seç</button></div>
-      <div class="hint">Projede tek altlık izi olur. Stereo dosyalar mono’ya indirilir. WAV, MP3, M4A, FLAC, OGG.</div>`, null, true);
-    $('bdPick').onclick = bedImport;
+      <div class="hint">Projede tek müzik izi olur; içinde istediğiniz kadar parça. Stereo dosyalar mono’ya indirilir. WAV, MP3, M4A, FLAC, OGG.</div>`, null, true);
+    $('bdPick').onclick = ()=>bedImport(null);
     return;
   }
-  const b = S.bed, sec = v=>num(v/S.sr, 1)+' sn';
+  const b = S.bed, c = curClip(), n = bedClips().length;
   const sw = (id, on, lbl)=>`<button class="switch ${on?'on':''}" id="${id}" aria-pressed="${!!on}" aria-label="${lbl}"></button>`;
-  const rng = (id, l, min, max, step, v)=>`<div class="row"><label for="${id}">${l}</label><span class="v num" id="${id}V"></span></div><input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${v}">`;
-  openSheet('Altlık müzik', `<div id="bdBox">
-    <div class="bedcard">${ic('music')}<div class="bn"><b>${esc(b.name||'Müzik')}</b><small class="num">${fmtDur(b.len||0, S.sr)} · konuşma ${fmtDur(S.len, S.sr)}</small></div></div>
-    <div class="btns" style="margin-top:10px"><button class="btn" id="bdChange">${ic('folder')}Değiştir</button><button class="btn dan" id="bdDel">${ic('trash')}Kaldır</button></div>
-    <div class="set-row" style="margin-top:6px"><label>Çalarken altlığı dinle<small>Yalnızca dinlemeyi etkiler; dışa aktarmada ayrıca seçilir.${MOUSE?' Kısayol: B':''}</small></label>${sw('bdListen', b.listen!==false, 'Altlığı dinle')}</div>
-    ${rng('bdGain', 'Seviye', -40, 6, 0.5, b.gainDb)}
-    <div class="row"><label>Başlangıç</label><span class="v num" id="bdOffV"></span></div>
-    <div class="nud"><button data-o="-1">−1 sn</button><button data-o="-0.1">−0,1</button><input class="field num" id="bdOff" inputmode="decimal" value="${num(b.offset/S.sr, 1)}" aria-label="Başlangıç (sn)"><button data-o="0.1">+0,1</button><button data-o="1">+1 sn</button></div>
-    <div class="hint" style="margin-top:6px">Artı: müzik konuşmadan sonra girer. Eksi: müziğin başı atlanır.</div>
-    <div class="set-row"><label>Döngü<small>Müzik kısa kalırsa başa sarar.</small></label>${sw('bdLoop', b.loop!==false, 'Döngü')}</div>
-    ${rng('bdFin', 'Yumuşak giriş', 0, 5, 0.1, b.fadeIn)}
-    ${rng('bdFout', 'Yumuşak çıkış', 0, 10, 0.1, b.fadeOut)}
+  openSheet('Müzik izi', `<div id="bdBox">
+    <div class="bedcard">${ic('music')}<div class="bn"><b>${n} parça${c ? ' · '+esc(c.name||'Müzik') : ''}</b><small class="num">müzik ${fmtDur(bedEnd(), S.sr)} · konuşma ${fmtDur(S.len, S.sr)}</small></div></div>
+    <div class="btns" style="margin-top:10px"><button class="btn" id="bdAdd" ${BED_OPS?'':'disabled'}>${ic('plus')}Dosya ekle</button><button class="btn" id="bdChange">${ic('folder')}Değiştir</button></div>
+    <div class="hint" style="margin-top:6px">Ekle: yeni dosya imlece yeni parça olur (sığmazsa kısaltılır). Değiştir: iz tek dosyayla yeniden kurulur.</div>
+    <div class="set-row" style="margin-top:6px"><label>Çalarken müziği dinle<small>Yalnızca dinlemeyi etkiler; dışa aktarmada ayrıca seçilir.${MOUSE?' Kısayol: B':''}</small></label>${sw('bdListen', b.listen!==false, 'Müziği dinle')}</div>
+    ${rngHtml('bdGain', 'İz seviyesi', -40, 6, 0.5, b.gainDb)}
+    ${c ? `<div class="set-row"><label>Döngü · ${esc(c.name||'parça')}<small>Seçili parça kaynağın sonunda başa sarar; uzatınca sınırsız sürer.</small></label>${sw('bdLoop', c.loop!==false, 'Döngü')}</div>` : ''}
     <div class="set-row"><label>Otomatik kısma<small>Konuşma varken müzik kendiliğinden kısılır, susunca geri gelir.</small></label>${sw('bdDuck', b.duck.on, 'Otomatik kısma')}</div>
     <div id="bdDuckBox" class="${b.duck.on?'':'hide'}">
-      ${rng('bdAmt', 'Kısma miktarı', -30, 0, 1, b.duck.amountDb)}
+      ${rngHtml('bdAmt', 'Kısma miktarı', -30, 0, 1, b.duck.amountDb)}
       <button class="fold" id="bdAdvB" aria-expanded="false">Gelişmiş${ic('down')}</button>
       <div id="bdAdv" class="hide">
-        ${rng('bdThr', 'Eşik (konuşma algılama)', -60, -20, 1, b.duck.thrDb)}
-        ${rng('bdAtk', 'Atak', 5, 500, 5, b.duck.atk)}
-        ${rng('bdRel', 'Bırakma', 50, 3000, 50, b.duck.rel)}
+        ${rngHtml('bdThr', 'Eşik (konuşma algılama)', -60, -20, 1, b.duck.thrDb)}
+        ${rngHtml('bdAtk', 'Atak', 5, 500, 5, b.duck.atk)}
+        ${rngHtml('bdRel', 'Bırakma', 50, 3000, 50, b.duck.rel)}
       </div>
     </div>
-    <div class="btns"><button class="btn pri" id="bdPlay">${ic('play')}Dinle</button></div>
-    <div class="hint">Her değişiklik bir geçmiş adımıdır (Geri al ile döner). Altlık konuşmanın sonunda biter. EQ, gürültü azaltma gibi işlemler yalnızca konuşmaya uygulanır.</div>
-  </div>`, ()=>bedCommit());
-  const fx1 = v=>num(v, 1);
-  bindRange('bdGain', v=>dbs(v)+' dB'); bindRange('bdFin', v=>fx1(v)+' sn'); bindRange('bdFout', v=>fx1(v)+' sn');
+    <div class="btns"><button class="btn pri" id="bdPlay">${ic('play')}Dinle</button><button class="btn dan" id="bdDel">${ic('trash')}İzi kaldır</button></div>
+    <div class="hint">Her değişiklik bir geçmiş adımıdır (Geri al ile döner). Parça seviyesi ve yumuşak giriş/çıkış araç satırında. EQ, gürültü azaltma gibi işlemler yalnızca konuşmaya uygulanır.</div>
+  </div>`, ()=>{ bedCommit(); clipCommit(); });
+  bindRange('bdGain', v=>dbs(v)+' dB');
   bindRange('bdAmt', v=>dbs(v)+' dB'); bindRange('bdThr', v=>dbs(v)+' dBFS'); bindRange('bdAtk', v=>v+' ms'); bindRange('bdRel', v=>v+' ms');
   const live = (id, mk)=>{ const el = $(id), up = el.oninput; el.oninput = ()=>{ up(); bedQueue(mk(+el.value)); }; el.onchange = ()=>bedQueue(mk(+el.value), true); };
-  live('bdGain', v=>({gainDb:v})); live('bdFin', v=>({fadeIn:v})); live('bdFout', v=>({fadeOut:v}));
+  live('bdGain', v=>({gainDb:v}));
   live('bdAmt', v=>({duck:{amountDb:v}})); live('bdThr', v=>({duck:{thrDb:v}})); live('bdAtk', v=>({duck:{atk:v}})); live('bdRel', v=>({duck:{rel:v}}));
-  const tog = (id, fn)=>{ $(id).onclick = e=>{ const el = e.currentTarget, on = !el.classList.contains('on'); el.classList.toggle('on', on); el.setAttribute('aria-pressed', on); fn(on); }; };
-  tog('bdLoop', on=>bedQueue({loop:on}, true));
+  const tog = (id, fn)=>{ if(!$(id)) return; $(id).onclick = e=>{ const el = e.currentTarget, on = !el.classList.contains('on'); el.classList.toggle('on', on); el.setAttribute('aria-pressed', on); fn(on); }; };
+  tog('bdLoop', on=>{ if(BED_OPS) clipQueue(c.id, {loop:on}, true); else bedQueue({loop:on}, true); });
   tog('bdDuck', on=>{ $('bdDuckBox').classList.toggle('hide', !on); bedQueue({duck:{on}}, true); });
   $('bdListen').onclick = ()=>bedListen(!(S.bed && S.bed.listen!==false));
   $('bdAdvB').onclick = e=>{ const el = e.currentTarget, on = $('bdAdv').classList.toggle('hide') === false; el.classList.toggle('on', on); el.setAttribute('aria-expanded', on); };
-  const offMin = -(b.len||0)/S.sr, offMax = S.len/S.sr;
-  let off = b.offset/S.sr;
-  const offShow = ()=>{ $('bdOffV').textContent = (off>0?'+':'')+num(off, 1)+' sn'; $('bdOff').value = num(off, 1); };
-  const offSet = v=>{ off = clamp(Math.round(v*10)/10, Math.floor(offMin*10)/10, offMax); offShow(); bedQueue({offset:Math.round(off*S.sr)}); };
-  offShow();
-  $('bdBox').querySelectorAll('[data-o]').forEach(x=>x.onclick = ()=>offSet(off + +x.dataset.o));
-  $('bdOff').onchange = ()=>{ const v = parseFloat(String($('bdOff').value).replace(',', '.').replace('−', '-')); if(isNaN(v)){ toast('Geçersiz değer · örnek: 1,5'); offShow(); return; } offSet(v); bedCommit(); };
-  $('bdChange').onclick = bedImport;
+  $('bdAdd').onclick = ()=>bedImport(S.cursor);
+  $('bdChange').onclick = ()=>bedImport(null);
   $('bdDel').onclick = bedRemove;
-  $('bdPlay').onclick = ()=>{ bedCommit(); if(S.bed && S.bed.listen===false) bedListen(true); const s = selOrNull(); if(s) startPlay(s.a, s.b); else startPlay(S.cursor >= S.len-10 ? 0 : S.cursor, 0); };
+  $('bdPlay').onclick = ()=>{ bedCommit(); clipCommit(); if(S.bed && S.bed.listen===false) bedListen(true); const s = selOrNull(); if(s) startPlay(s.a, s.b); else startPlay(S.cursor >= tlLen()-10 ? 0 : S.cursor, 0); };
 }
 
 // ---- export ----
@@ -3490,14 +3877,14 @@ function sheetExport(){
     <div class="row"><label>Dosya adı</label></div><input class="field" id="xName" maxlength="80" value="${esc(S.st.name)}">
     <div class="row"><label>Biçim</label></div>
     <div class="seg g2" id="xFmt"><button data-v="wav16">WAV 16-bit</button><button data-v="wav24">WAV 24-bit</button><button data-v="mp3">MP3</button><button data-v="m4a">M4A (AAC)</button><button data-v="wav32" class="wide">WAV 32-bit float${Premium.tag('wav32', 1)}</button></div>
-    <div class="hint hide" id="xF32">32-bit float kırpılmaz: 0 dB’yi aşan tepeler korunur (ör. altlıkla karışımda). Kurgu/mastering yazılımına aktarmak için; dosya büyüktür.</div>
+    <div class="hint hide" id="xF32">32-bit float kırpılmaz: 0 dB’yi aşan tepeler korunur (ör. müzikle karışımda). Kurgu/mastering yazılımına aktarmak için; dosya büyüktür.</div>
     <div id="xKbRow"><div class="row"><label>Bit hızı (kbps)</label></div><div class="seg" id="xKb" style="flex-wrap:nowrap"><button data-v="128">128</button><button data-v="192">192</button><button data-v="256">256</button><button data-v="320">320</button></div></div>
     <div class="row"><label>Örnekleme hızı</label></div>
     <div class="seg" id="xSr"><button data-v="0">Proje (${(S.sr/1000).toString().replace('.',',')} kHz)</button><button data-v="44100">44,1 kHz</button><button data-v="48000">48 kHz</button></div>
     <div class="row"><label>Aralık</label></div>
     <div class="seg" id="xRng"><button data-v="all">Tüm kayıt</button><button data-v="sel" ${selOrNull()?'':'disabled'}>Seçim${selOrNull()?' · '+fmtDur(S.sel.b-S.sel.a,S.sr):''}</button></div>
-    ${S.bed ? `<div class="row"><label>Altlık müzik</label></div>
-    <div class="seg" id="xBed"><button data-v="1">Altlık dahil</button><button data-v="0">Yalnız konuşma</button></div>` : ''}
+    ${S.bed ? `<div class="row"><label>Müzik izi</label></div>
+    <div class="seg" id="xBed"><button data-v="1">Müzik dahil</button><button data-v="0">Yalnız konuşma</button></div>` : ''}
     <div class="btns"><button class="btn pri" id="xGo">${ic('export')}Dışa aktar</button></div>
     <div id="xRes"></div>`);
   const mark = (id, v)=>$(id).querySelectorAll('button').forEach(b=>b.classList.toggle('on', b.dataset.v===String(v)));
