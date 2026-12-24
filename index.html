@@ -1417,13 +1417,13 @@ const TOOLS = {
     {id:'meter', l:'Analiz', i:'meter', need:'audio', acc:1, fn:()=>doAnalyze()},
   ],
   master:[
-    {id:'mtfit', l:'Müziğe oturt', i:'music', need:'audio', acc:1, avail:()=>MT_API, fn:()=>mtOpen()},
     {id:'chain', l:'Zincir', i:'chain', need:'audio', acc:1, fn:()=>sheetChain()},
     {id:'eq', l:'EQ', i:'eq', need:'audio', acc:1, fn:()=>sheetEq()},
     {id:'dyn', l:'Dinamik', i:'dyn', need:'audio', acc:1, fn:()=>sheetDyn()},
     {id:'deess', l:'Sert S', i:'deess', need:'audio', acc:1, fn:()=>sheetDeess()},
     {id:'loud', l:'LUFS', i:'lufs', need:'audio', acc:1, fn:()=>sheetLoud()},
     {id:'dc', l:'DC ofset', i:'dc', need:'audio', acc:1, fn:()=>sheetDc()},
+    {id:'mtfit', l:'Müziğe oturt', i:'music', need:'audio', acc:1, avail:()=>MT_API, fn:()=>mtOpen()},
   ]
 };
 const TOOL_HELP = {
@@ -1448,10 +1448,10 @@ const TOOL_HELP = {
 };
 // Telefonda (kısa kenar < 600 px) sekme başına sıra: en çok kullanılan solda. Tablet/masaüstü TOOLS sırasını korur.
 const PHONE_ORDER = {
-  edit:['cut','del','copy','paste','crop','shrink','gap','script'],
-  clean:['noise','click','breath','mute','heal','hum','declip','spot'],
+  edit:['del','copy','cut','paste','crop','shrink','gap','script'],
+  clean:['mute','heal','noise','click','breath','hum','declip','spot'],
   level:['norm','gain','fin','fout','meter'],
-  master:['mtfit','chain','loud','eq','dyn','deess','dc']
+  master:['chain','loud','eq','dyn','deess','dc','mtfit']
 };
 const PHONE = matchMedia('(max-width:599.98px),(max-height:599.98px)');
 const toolsOf = tab => {
