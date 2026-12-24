@@ -943,7 +943,7 @@ const Premium = {
     this.st = Object.assign({enabled:false, unlocked:false, features:{}, testToggle:false}, p || {}); },
   /** Özellik şu an kilitli mi? Katman kapalıysa ya da kilit açıksa hiçbir zaman. */
   locked(f){ const s = this.st; if(!s.enabled || s.unlocked || !(f in PREMIUM_FEATURES)) return false;
-    return s.features && Object.keys(s.features).length ? !!s.features[f] : true; },
+    return s.features && (f in s.features) ? s.features[f] === false : true; },  // features[f] = motorda "kullanılabilir mi" (Premium.has)
   tag(f, inline){ return this.locked(f) ? `<i class="ptag${inline?' in':''}">Premium</i>` : ''; },
   /** Kilitliyse açıklama sayfasını açar ve true döner (çağıran işi yapmaz). */
   gate(f){ if(!this.locked(f)) return false; premiumSheet(f); return true; },
