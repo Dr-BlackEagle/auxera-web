@@ -275,6 +275,224 @@ function sliceE(e, a, b){
 }
 
 // =====================================================================================
+// 0.8.0: altlık müzik izi (music bed). Port of Bed.java / BedMix.java (docs/ALTLIK-PREMIUM.md, docs/KOPRU-YENI.md):
+// the voice track never changes; the bed is mixed only while playing / previewing / exporting. Every bed change is one
+// history step (each undo snapshot carries the bed). Ducking and mixing run in the C core (ax_duck_*, ax_mix_bed),
+// everything around them does the same double/float operations in the same order as BedMix, so the mix is identical.
+// =====================================================================================
+const BED_GAIN_MIN = -40, BED_GAIN_MAX = 6, BED_GAIN_DEF = -14, BED_FADE_MAX = 30;
+const LN10_20 = 0.11512925464970229;
+// Eq.AxMath.exp (same polynomial as the core's ax::exp): the bed gain must be the very same double as on Android
+const AXF = new Float64Array(1), AXU = new Uint32Array(AXF.buffer);
+function axScale2(y, n){
+  while(n > 1000){ y *= 1.0715086071862673e+301; n -= 1000; }
+  while(n < -1000){ y *= 9.332636185032189e-302; n += 1000; }
+  AXU[0] = 0; AXU[1] = ((n + 1023) << 20) >>> 0; return y * AXF[0];
+}
+function axExp(x){
+  if(x !== x) return x;
+  if(x > 709.78) return Infinity;
+  if(x < -745.2) return 0;
+  const n = Math.floor(x * 1.4426950408889634 + 0.5);
+  const r = x + n * -0.6931471803691238 + n * -1.9082149292705877e-10;
+  const q = r * (r * (r * (r * (r * (r * (r * (r * (r * (r * (r * 1.6059043836821613e-10 + 2.08767569878681e-09)
+    + 2.505210838544172e-08) + 2.755731922398589e-07) + 2.7557319223985893e-06)
+    + 2.48015873015873e-05) + 0.0001984126984126984) + 0.001388888888888889)
+    + 0.008333333333333333) + 0.041666666666666664) + 0.16666666666666666) + 0.5;
+  const p = r + r * (r * q);
+  return axScale2(p + 1.0, Math.abs(n) < 2147483648 ? n : -2147483648);
+}
+// org.json opt* semantics
+const jNum = (v, d) => typeof v === 'number' ? v : (typeof v === 'string' && v.trim() !== '' && !isNaN(+v)) ? +v : d;
+const jBool = (v, d) => typeof v === 'boolean' ? v : (typeof v === 'string' && /^(true|false)$/i.test(v)) ? v.toLowerCase() === 'true' : d;
+const jInt = (v, d) => { const x = jNum(v, NaN); return isFinite(x) ? Math.trunc(x) : d; };
+const bclamp = (v, lo, hi, def) => (v !== v || v === Infinity || v === -Infinity) ? def : v < lo ? lo : v > hi ? hi : v;
+const rint = x => { const r = Math.round(x); return (r - x === 0.5 && r % 2 !== 0) ? r - 1 : r; };
+/** immutable bed settings (Bed.java) */
+function makeBed(src, name, len, gainDb, offset, loop, fadeIn, fadeOut, duckOn, am, th, at, re, lo){
+  return Object.freeze({src, name: name == null ? '' : String(name), len, gainDb: bclamp(gainDb, BED_GAIN_MIN, BED_GAIN_MAX, BED_GAIN_DEF),
+    offset, loop: !!loop, fadeIn: bclamp(fadeIn, 0, BED_FADE_MAX, 1), fadeOut: bclamp(fadeOut, 0, BED_FADE_MAX, 2), duckOn: !!duckOn,
+    duckAmountDb: bclamp(am, -40, 0, -10), duckThrDb: bclamp(th, -80, 0, -40), duckAtkMs: bclamp(at, 1, 2000, 80),
+    duckRelMs: bclamp(re, 10, 5000, 600), duckLookMs: bclamp(lo, 0, 500, 120)});
+}
+const bedFresh = (src, name, len) => makeBed(src, name, len, BED_GAIN_DEF, 0, true, 1, 2, true, -10, -40, 80, 600, 120);
+/** partial update ("src", "len", "name" cannot change; unknown fields ignored) */
+function bedWith(b, p){
+  const d = p.duck && typeof p.duck === 'object' && !Array.isArray(p.duck) ? p.duck : null;
+  let dOn = b.duckOn, am = b.duckAmountDb, th = b.duckThrDb, at = b.duckAtkMs, re = b.duckRelMs, lo = b.duckLookMs;
+  if(d){ dOn = jBool(d.on, dOn); am = jNum(d.amountDb, am); th = jNum(d.thrDb, th); at = jNum(d.atk, at); re = jNum(d.rel, re); lo = jNum(d.look, lo); }
+  else if('duck' in p) dOn = jBool(p.duck, dOn);
+  let off = b.offset;
+  if('offset' in p){ const o = jNum(p.offset, off); off = isFinite(o) ? Math.max(-1e12, Math.min(1e12, rint(o))) + 0 : off; }
+  return makeBed(b.src, b.name, b.len, jNum(p.gainDb, b.gainDb), off, jBool(p.loop, b.loop), jNum(p.fadeIn, b.fadeIn), jNum(p.fadeOut, b.fadeOut), dOn, am, th, at, re, lo);
+}
+function bedFromJson(o){
+  if(!o || typeof o !== 'object' || !('src' in o)) return null;
+  return bedWith(makeBed(jInt(o.src, -1), o.name == null ? '' : String(o.name), jInt(o.len, 0), BED_GAIN_DEF, 0, true, 1, 2, true, -10, -40, 80, 600, 120), o);
+}
+const bedSave = b => ({src:b.src, name:b.name, len:b.len, gainDb:b.gainDb, offset:b.offset, loop:b.loop, fadeIn:b.fadeIn, fadeOut:b.fadeOut,
+  duck:{on:b.duckOn, amountDb:b.duckAmountDb, thrDb:b.duckThrDb, atk:b.duckAtkMs, rel:b.duckRelMs, look:b.duckLookMs}});
+const bedOut = (b, listen) => b ? Object.assign(bedSave(b), {listen: !!listen}) : null;
+function bedSame(a, b){
+  if(a === b) return true; if(!a || !b) return false;
+  return a.src === b.src && a.len === b.len && a.name === b.name && a.gainDb === b.gainDb && a.offset === b.offset && a.loop === b.loop
+    && a.fadeIn === b.fadeIn && a.fadeOut === b.fadeOut && a.duckOn === b.duckOn && a.duckAmountDb === b.duckAmountDb && a.duckThrDb === b.duckThrDb
+    && a.duckAtkMs === b.duckAtkMs && a.duckRelMs === b.duckRelMs && a.duckLookMs === b.duckLookMs;
+}
+const bedGainLin = b => axExp(b.gainDb * LN10_20);
+
+const BM_CAP = 1 << 16, BM_CH = 4096, BM_EXACT_MAX = 4000000;
+const bmIdx = j => { const r = j % BM_CAP; return r < 0 ? r + BM_CAP : r; };
+/** fade-in / fade-out factor at project position t */
+function bedFade(t, t0, fi, fo, n){
+  let a = 1.0, b = 1.0;
+  if(fi > 0){ let x = ((t - t0) + 0.5) / fi; x = x < 0.0 ? 0.0 : (x > 1.0 ? 1.0 : x); a = x * x; }
+  if(fo > 0){ let y = ((n - t) - 0.5) / fo; y = y < 0.0 ? 0.0 : (y > 1.0 ? 1.0 : y); b = y * y; }
+  return a * b;
+}
+/** raw bed samples for project positions [t, t+n) */
+function readBed(bed, src, voiceEnd, t, out, off, n){
+  let k = 0; const len = bed.len;
+  while(k < n){
+    const p = t + k; let run, q;
+    if(p < 0 || p >= voiceEnd || len <= 0 || (p < bed.offset && bed.loop)){
+      const until = p < 0 ? 0 : (p >= voiceEnd || len <= 0 ? Infinity : bed.offset);
+      run = Math.min(n - k, Math.max(1, until - p)); out.fill(0, off + k, off + k + run); k += run; continue;
+    }
+    q = p - bed.offset;
+    if(bed.loop){ q = q % len; run = Math.min(n - k, len - q, voiceEnd - p); }
+    else if(q < 0){ run = Math.min(n - k, -q); out.fill(0, off + k, off + k + run); k += run; continue; }
+    else if(q >= len){ run = Math.min(n - k, voiceEnd - p); out.fill(0, off + k, off + k + run); k += run; continue; }
+    else run = Math.min(n - k, len - q, voiceEnd - p);
+    src.read(q, out, off + k, run, 1);
+    k += run;
+  }
+}
+/** Reader: voice + bed (BedMix.java). Ducking is streaming; the last 64 Ki mixed samples stay in a ring so the
+ *  resampler's overlapping reads and short rewinds are exact; a far jump re-warms the ducker W = max(1 s, 8·release) + L
+ *  samples early (from the start, i.e. exact, when that reaches position 0). One reader per consumer. */
+class BedMix {
+  constructor(voice, base, voiceEnd, bed, src, sr, bedOnly){
+    Object.assign(this, {voice, base, voiceEnd, bed, src, sr, bedOnly}); this.listen = true;
+    this.g = bedGainLin(bed); this.t0 = Math.max(0, bed.offset); this.fi = Math.round(bed.fadeIn * sr); this.fo = Math.round(bed.fadeOut * sr);
+    this.duck = null; this.look = 0;
+    if(bed.duckOn){ this.duck = this.newDuck(); this.look = this.duck.lookahead(); }
+    this.warm = Math.max(sr, Math.round(8.0 * bed.duckRelMs * sr / 1000.0)) + this.look;
+    this.ring = new Float32Array(BM_CAP); this.validLo = Infinity; this.next = -Infinity;
+    this.vbuf = new Float32Array(BM_CH + this.look); this.bbuf = new Float32Array(BM_CH); this.gbuf = new Float32Array(BM_CH);
+    this.dbuf = new Float32Array(BM_CH); this.obuf = new Float32Array(BM_CH); this.zero = new Float32Array(BM_CH);
+  }
+  newDuck(){ const b = this.bed; return new D.DuckNative(this.sr, b.duckAmountDb, b.duckThrDb, b.duckAtkMs, b.duckRelMs, b.duckLookMs); }
+  free(){ if(this.duck) this.duck.free(); this.duck = null; }
+  get total(){ return this.voice.total != null ? this.voice.total : this.voiceEnd; }
+  reset(j){
+    const s = j < 0 ? j : Math.max(0, j - this.warm);
+    if(this.duck){
+      this.duck.free(); this.duck = this.newDuck();
+      for(let p = s, end = j + this.look; p < end;){ const m = Math.min(BM_CH, end - p); this.voice.read(p, this.vbuf, 0, m); this.duck.gain(this.vbuf, 0, this.dbuf, 0, m); p += m; }
+    }
+    this.next = j; this.validLo = j;
+  }
+  step(m){
+    const j = this.next, t = this.base + j;
+    this.voice.read(j, this.vbuf, 0, m + this.look);
+    readBed(this.bed, this.src, this.voiceEnd, t, this.bbuf, 0, m);
+    if(this.duck){
+      this.duck.gain(this.vbuf, this.look, this.dbuf, 0, m);
+      for(let i = 0; i < m; i++) this.gbuf[i] = this.dbuf[i] * bedFade(t + i, this.t0, this.fi, this.fo, this.voiceEnd);
+    } else for(let i = 0; i < m; i++) this.gbuf[i] = bedFade(t + i, this.t0, this.fi, this.fo, this.voiceEnd);
+    D.mixBed(this.bedOnly ? this.zero : this.vbuf, 0, this.bbuf, 0, this.gbuf, 0, this.g, this.obuf, 0, m);
+    const r = bmIdx(j), first = Math.min(m, BM_CAP - r);
+    this.ring.set(this.obuf.subarray(0, first), r); if(first < m) this.ring.set(this.obuf.subarray(first, m), 0);
+    this.next = j + m;
+  }
+  read(j, out, off, n){
+    if(!this.listen && !this.bedOnly){ this.voice.read(j, out, off, n); this.validLo = Infinity; return; }
+    let done = 0;
+    while(done < n){
+      const m = Math.min(n - done, BM_CAP / 2), p = j + done, lo = Math.max(this.validLo, this.next - BM_CAP);
+      if(this.validLo === Infinity || p < lo || p > this.next + this.warm) this.reset(p);
+      while(this.next < p + m) this.step(Math.min(BM_CH, p + m - this.next));
+      const r = bmIdx(p), first = Math.min(m, BM_CAP - r);
+      out.set(this.ring.subarray(r, r + first), off + done); if(first < m) out.set(this.ring.subarray(0, m - first), off + done + first);
+      done += m;
+    }
+  }
+}
+const clip16j = f => { const r = Math.round(f); const i = r <= 32767 ? r : 32767; return i >= -32767 ? i : -32767; };
+/** bed lane peaks (BedMix.peaks): heard bed contribution, AX.peaks format; exact up to 4 M samples, else approximate */
+function bedPeaksOf(edl, bed, src, sr, start, spp, cols){
+  const res = new Int16Array(cols * 2); if(cols <= 0) return res;
+  const n = edl.total;
+  if(spp * cols <= BM_EXACT_MAX){
+    const a = Math.floor(start), len = Math.min(BM_EXACT_MAX + 2, Math.ceil(cols * spp + start) + 1 - a);
+    const x = new Float32Array(Math.max(1, len)), m = new BedMix(edl, 0, n, bed, src, sr, true);
+    try { m.read(a, x, 0, len); } finally { m.free(); }
+    for(let c = 0; c < cols; c++){
+      const p0 = Math.floor(c * spp + start); let p1 = Math.floor((c + 1) * spp + start); if(p1 <= p0) p1 = p0 + 1;
+      let lo = 1e9, hi = -1e9;
+      for(let p = p0; p < p1; p++){ const i = p - a; if(i >= 0 && i < len && p >= 0 && p < n){ const v = x[i]; if(v < lo) lo = v; if(v > hi) hi = v; } }
+      if(lo > hi){ lo = 0; hi = 0; }
+      res[c * 2] = clip16j(Math.fround(lo * 32767)); res[c * 2 + 1] = clip16j(Math.fround(hi * 32767));
+    }
+    return res;
+  }
+  const g = bedGainLin(bed), t0 = Math.max(0, bed.offset), fi = Math.round(bed.fadeIn * sr), fo = Math.round(bed.fadeOut * sr);
+  const duckDb = new Float64Array(cols);
+  if(bed.duckOn){
+    const shift = Math.round(bed.duckLookMs * sr / 1000.0 / spp), vp = edl.peaks(start, spp, cols + shift + 1);
+    const depth = Math.min(60.0, Math.abs(bed.duckAmountDb)), ca = Math.exp(-spp * 1000.0 / (bed.duckAtkMs * sr)), cr = Math.exp(-spp * 1000.0 / (bed.duckRelMs * sr));
+    let gr = 0.0;
+    for(let c = 0; c < cols; c++){
+      const k = c + shift, pk = Math.max(Math.abs(vp[k * 2]), Math.abs(vp[k * 2 + 1])) / 32767.0, over = db(pk) - 9.0 - bed.duckThrDb;
+      const want = over <= -3.0 ? 0.0 : (over >= 3.0 ? depth : depth * ((over + 3.0) / 6.0) ** 2 * (3.0 - 2.0 * (over + 3.0) / 6.0));
+      const co = want > gr ? ca : cr; gr = co * gr + (1.0 - co) * want; duckDb[c] = gr;
+    }
+  }
+  for(let c = 0; c < cols; c++){
+    const p0 = Math.max(0, Math.floor(c * spp + start)), p1 = Math.min(n, Math.floor((c + 1) * spp + start));
+    let lo = 0, hi = 0;
+    if(p1 > p0){ const mm = bedSrcPeak(bed, src, p0, p1); if(mm){ const k = g * bedFade(Math.floor((p0 + p1) / 2), t0, fi, fo, n) * Math.pow(10.0, -duckDb[c] / 20.0); lo = Math.fround(mm[0] * k); hi = Math.fround(mm[1] * k); } }
+    res[c * 2] = clip16j(lo); res[c * 2 + 1] = clip16j(hi);
+  }
+  return res;
+}
+function bedSrcPeak(bed, src, p0, p1){
+  const len = bed.len; if(len <= 0) return null;
+  const mm = [32767, -32767]; let any = false;
+  const blocks = (qa, qb) => { const pk = src.pk, b0 = Math.max(0, Math.floor(qa / 256)), b1 = Math.min(src.nBlocks - 1, Math.floor((qb - 1) / 256)); let a = false;
+    for(let b = b0; b <= b1; b++){ const lo = pk[2 * b], hi = pk[2 * b + 1]; if(lo < mm[0]) mm[0] = lo; if(hi > mm[1]) mm[1] = hi; a = true; } return a; };
+  if(bed.loop){
+    const a = Math.max(p0, bed.offset); if(a >= p1) return null;
+    if(p1 - a >= len) any = blocks(0, len) || any;
+    else { const qa = ((a - bed.offset) % len + len) % len, qb = qa + (p1 - a); if(qb <= len) any = blocks(qa, qb) || any; else { any = blocks(qa, len) || any; any = blocks(0, qb - len) || any; } }
+  } else { const qa = Math.max(0, p0 - bed.offset), qb = Math.min(len, p1 - bed.offset); if(qb > qa) any = blocks(qa, qb) || any; }
+  return any ? mm : null;
+}
+/** playback reader: BedMix when the project has a bed (listen off = voice passes through) */
+function playReader(p){
+  const bed = p.bed, s = bed ? p.sources.get(bed.src) : null;
+  if(!bed || !s) return p.edl();
+  const m = new BedMix(p.edl(), 0, p.length(), bed, s, p.sr, false); m.listen = p.bedListen; return m;
+}
+
+// ---- premium (0.8.0: KAPALI). Web: the layer is off; ?premiumtest=1 shows the developer test toggle (like the
+// "Auxera Test" build), which turns the layer on in its locked state. Nothing is ever purchasable.
+const PREMIUM_FEATURES = ['altlik', 'zincirKaydet', 'mmse', 'wav32'];
+const PREMIUM_TEST = (() => { try { return /[?&]premiumtest=1(&|$)/.test(location.search); } catch(e){ return false; } })();
+const lsGet = k => { try { return localStorage.getItem(k); } catch(e){ return null; } };
+const Premium = {
+  testOn(){ return PREMIUM_TEST && lsGet('ax_premium_test') === '1'; },
+  enabled(){ return this.testOn(); },
+  unlocked(){ return lsGet('ax_premium') === '1'; },
+  has(f){ return !this.enabled() || this.unlocked(); },
+  state(){ const f = {}; for(const k of PREMIUM_FEATURES) f[k] = this.has(k);
+    return {enabled: this.enabled(), unlocked: this.unlocked(), features: f, testToggle: PREMIUM_TEST, testOn: this.testOn()}; },
+  setTest(on){ if(!PREMIUM_TEST) return err('Yalnızca test yapısında'); try { localStorage.setItem('ax_premium_test', on ? '1' : '0'); } catch(e){} return J({ok:true, premium: this.state()}); },
+  locked: f => J({ok:false, premium:f, error:"Bu özellik Premium'a dahil"}),
+};
+
+// =====================================================================================
 // Project
 // =====================================================================================
 class Project {
@@ -287,6 +505,7 @@ class Project {
     this.noise = null; this.noiseA = -1; this.noiseB = -1;
     this._edl = null; this.loaded = false; this.saveT = 0;
     this.store = meta.store || 'idb'; this.loading = 0;
+    this.bed = null; this.firstBed = null; this.bedListen = true;   // 0.8.0 altlık (bed is part of every history snapshot)
   }
   // ---- memory: only sources the current timeline (or the clipboard / a running take) uses stay in RAM.
   // Others (undo history, the original take after processing) are dropped once saved and read back on demand.
@@ -294,6 +513,7 @@ class Project {
     const s = new Set(); for(const g of this.segs) s.add(g.src);
     if(clip && clipProject === this.id) for(const g of clip) s.add(g.src);
     if(this.recSrc >= 0) s.add(this.recSrc);
+    if(this.bed) s.add(this.bed.src);
     s.delete(SIL); return s;
   }
   needsLoad(){ for(const id of this.residentSet()){ const s = this.sources.get(id); if(s && !s.loaded) return true; } return false; }
@@ -340,12 +560,23 @@ class Project {
     return r;
   }
   commit(label, next){
-    if(!this.first && total(next) > 0) this.first = next;
-    this.undo.push({label, segs: this.segs}); while(this.undo.length > MAX_UNDO) this.undo.shift();
+    if(!this.first && total(next) > 0){ this.first = next; this.firstBed = this.bed; }
+    this.undo.push({label, segs: this.segs, bed: this.bed}); while(this.undo.length > MAX_UNDO) this.undo.shift();
     this.redo = []; this.segs = next; this._edl = null; this.modified = Date.now();
   }
-  doUndo(){ const s = this.undo.pop(); if(!s) return false; this.redo.push({label: s.label, segs: this.segs}); this.segs = s.segs; this._edl = null; this.modified = Date.now(); return true; }
-  doRedo(){ const s = this.redo.pop(); if(!s) return false; this.undo.push({label: s.label, segs: this.segs}); this.segs = s.segs; this._edl = null; this.modified = Date.now(); return true; }
+  /** bed change: one history step, the voice list stays the same object */
+  commitBed(label, nb){ this.commitState(label, this.segs, nb); }
+  /** one history step changing voice and bed together ("Orijinale dön") */
+  commitState(label, segs, nb){
+    this.undo.push({label, segs: this.segs, bed: this.bed}); while(this.undo.length > MAX_UNDO) this.undo.shift();
+    this.redo = [];
+    if(segs !== this.segs){ this.segs = segs; this._edl = null; }
+    this.bed = nb; this.modified = Date.now();
+  }
+  doUndo(){ const s = this.undo.pop(); if(!s) return false; this.redo.push({label: s.label, segs: this.segs, bed: this.bed}); this.segs = s.segs; this.bed = s.bed || null; this._edl = null; this.modified = Date.now(); return true; }
+  doRedo(){ const s = this.redo.pop(); if(!s) return false; this.undo.push({label: s.label, segs: this.segs, bed: this.bed}); this.segs = s.segs; this.bed = s.bed || null; this._edl = null; this.modified = Date.now(); return true; }
+  /** at the "original recording" state: voice is first and bed is firstBed */
+  atFirst(){ return !!this.first && this.segs === this.first && bedSame(this.bed, this.firstBed); }
   undoLabel(){ return this.undo.length ? this.undo[this.undo.length - 1].label : ''; }
   redoLabel(){ return this.redo.length ? this.redo[this.redo.length - 1].label : ''; }
   // ---- cues / marks (stored on sources, so they survive edits) ----
@@ -406,13 +637,15 @@ class Project {
   referenced(withHistory, withFirst){
     const s = new Set(); const addL = l => { if(l) for(const g of l) s.add(g.src); };
     addL(this.segs); if(withFirst) addL(this.first);
-    if(withHistory){ for(const u of this.undo) addL(u.segs); for(const r of this.redo) addL(r.segs); }
+    if(this.bed) s.add(this.bed.src); if(withFirst && this.firstBed) s.add(this.firstBed.src);
+    if(withHistory){ for(const u of this.undo){ addL(u.segs); if(u.bed) s.add(u.bed.src); } for(const r of this.redo){ addL(r.segs); if(r.bed) s.add(r.bed.src); } }
     if(clip && clipProject === this.id) addL(clip);
     if(this.recSrc >= 0) s.add(this.recSrc);
     return s;
   }
   reclaimable(){
     const cur = new Set(this.segs.map(g => g.src)), orig = new Set((this.first || []).map(g => g.src));
+    if(this.bed) cur.add(this.bed.src); if(this.first && this.firstBed) orig.add(this.firstBed.src);
     let keepOrig = 0, all = 0;
     for(const [k, s] of this.sources){ if(cur.has(k)) continue; all += s.bytes(); if(!orig.has(k)) keepOrig += s.bytes(); }
     return [keepOrig, all];
@@ -424,12 +657,17 @@ class Project {
   }
   meta(){
     const flat = l => l ? l.flatMap(g => [g.src, g.start, g.len, g.gain]) : null;
-    const saveU = this.undo.slice(-MAX_SAVED_UNDO);
-    return {id:this.id, name:this.name, sr:this.sr, created:this.created, modified:this.modified, nextSrc:this.nextSrc, store:this.store,
-      segs:flat(this.segs), first:flat(this.first), undo:saveU.map(u => [u.label, flat(u.segs)]), redo:this.redo.slice(-MAX_SAVED_UNDO).map(u => [u.label, flat(u.segs)]),
+    const saveU = this.undo.slice(-MAX_SAVED_UNDO), snap = u => u.bed ? [u.label, flat(u.segs), bedSave(u.bed)] : [u.label, flat(u.segs)];
+    const m = {id:this.id, name:this.name, sr:this.sr, created:this.created, modified:this.modified, nextSrc:this.nextSrc, store:this.store,
+      segs:flat(this.segs), first:flat(this.first), undo:saveU.map(snap), redo:this.redo.slice(-MAX_SAVED_UNDO).map(snap),
       script:this.script, cues:this.cues, marks:this.marks, recSrc:this.recSrc, recA:this.recA, recB:this.recB,
       noise:this.noise ? Array.from(this.noise) : null, noiseA:this.noiseA, noiseB:this.noiseB, roomDb:this.roomDb,
       sources:[...this.sources.values()].map(s => [s.id, s.len]), len:this.length()};
+    // 0.8.0: same field names as Android's project.json; a project without a bed is written exactly as before
+    if(this.bed) m.bed = bedSave(this.bed);
+    if(this.firstBed) m.firstBed = bedSave(this.firstBed);
+    if(!this.bedListen) m.bedListen = false;
+    return m;
   }
   saveSoon(){ clearTimeout(this.saveT); this.saveT = setTimeout(() => this.save(), 400); }
   /** writes completed (full) dirty chunks only, without touching the index (long imports) */
@@ -496,9 +734,19 @@ async function loadProject(id){
   const m = metas.get(id); if(!m) throw new Error('Proje bulunamadı');
   const p = new Project(m);
   p.segs = segsFrom(m.segs);
-  p.undo = (m.undo || []).map(u => ({label: u[0], segs: segsFrom(u[1])}));
-  p.redo = (m.redo || []).map(u => ({label: u[0], segs: segsFrom(u[1])}));
-  if(m.first){ const f = segsFrom(m.first); const all = [p.segs, ...p.undo.map(u => u.segs), ...p.redo.map(u => u.segs)]; p.first = all.find(l => sameSegs(l, f)) || f; }
+  const known = new Set((m.sources || []).map(x => x[0]));
+  const bedFrom = o => { const b = bedFromJson(o); return b && known.has(b.src) ? b : null; };   // its audio must exist
+  p.undo = (m.undo || []).map(u => ({label: u[0], segs: segsFrom(u[1]), bed: bedFrom(u[2])}));
+  p.redo = (m.redo || []).map(u => ({label: u[0], segs: segsFrom(u[1]), bed: bedFrom(u[2])}));
+  p.bed = bedFrom(m.bed); p.firstBed = bedFrom(m.firstBed); p.bedListen = m.bedListen !== false;
+  if(m.first){
+    const f0 = segsFrom(m.first); const all = [p.segs, ...p.undo.map(u => u.segs), ...p.redo.map(u => u.segs)]; const f = p.first = all.find(l => sameSegs(l, f0)) || f0;
+    // bed steps share the voice list (same object); after loading every state with the same content points to first again,
+    // so "Orijinale dön" (identity + bed comparison) finds the right step (Project.load)
+    if(p.segs !== f && sameSegs(f, p.segs)) p.segs = f;
+    for(const u of p.undo) if(u.segs !== f && sameSegs(f, u.segs)) u.segs = f;
+    for(const u of p.redo) if(u.segs !== f && sameSegs(f, u.segs)) u.segs = f;
+  }
   p.script = m.script || ''; p.cues = m.cues || []; p.marks = m.marks || [];
   p.recSrc = m.recSrc == null ? -1 : m.recSrc; p.recA = m.recA; p.recB = m.recB;
   if(m.noise){ p.noise = Float32Array.from(m.noise); p.noiseA = m.noiseA; p.noiseB = m.noiseB; p.roomDb = m.roomDb; }
@@ -536,7 +784,7 @@ function ctx(){
   return actx;
 }
 class Player {
-  constructor(edl, sr, a, b, onDone, base){ this.e = edl; this.sr = sr; this.a = a; this.b = b; this.onDone = onDone; this.nodes = []; this.next = a; this.stopped = false; this.base = base || 0; }
+  constructor(edl, sr, a, b, onDone, base){ this.e = edl; this.sr = sr; this.a = a; this.b = b; this.onDone = onDone; this.nodes = []; this.next = a; this.stopped = false; this.base = base || 0; this.hist = []; }
   start(){
     const c = ctx(); this.t0 = c.currentTime + 0.06;
     const pump = () => {
@@ -545,6 +793,7 @@ class Player {
       while(this.next < this.b && this.t0 + (this.next - this.a) / this.sr < c.currentTime + 1.2){
         const n = Math.min(Math.floor(this.sr / 2), this.b - this.next), f = new Float32Array(n);
         this.e.read(this.next, f, 0, n);
+        this.hist.push([this.next, f]); if(this.hist.length > 8) this.hist.shift();
         const buf = c.createBuffer(1, n, this.sr); buf.getChannelData(0).set(f);
         const s = c.createBufferSource(); s.buffer = buf; s.connect(c.destination);
         const when = this.t0 + (this.next - this.a) / this.sr; s.start(Math.max(when, c.currentTime));
@@ -560,7 +809,23 @@ class Player {
   position(){ return this.rel() + this.base; }
   stop(){ this.stopped = true; clearInterval(this.iv); for(const x of this.nodes){ try { x.s.stop(); } catch(e){} } this.nodes = []; }
 }
-function stopPlay(){ const p = player; player = null; if(p) p.stop(); }
+function stopPlay(){ const p = player; player = null; if(p){ p.stop(); if(p.e instanceof BedMix) p.e.free(); } }
+function setBedListen(on){
+  const p = cur; if(!p) return;
+  if(p.bedListen !== on){ p.bedListen = on; p.saveSoon(); }
+  const pl = player;
+  if(pl && pl.e instanceof BedMix && pl.e.listen !== on){ pl.e.listen = on; replayFromHere(); }
+}
+function playDone(who){ if(player === who){ player = null; if(who.e instanceof BedMix) who.e.free(); emit('play', {end:true}); } }
+/** the bed was switched on/off while playing: the player schedules ~1 s ahead, so restart it where it is now
+ *  (Android's player reads the flag sample by sample) */
+function replayFromHere(){
+  const pl = player; if(!pl || !(pl.e instanceof BedMix) || pl.stopped) return;
+  const at = Math.max(pl.a, Math.floor(pl.rel())); if(at >= pl.b) return;
+  pl.stop(); const np = player = new Player(pl.e, pl.sr, at, pl.b, playDone, pl.base); np.start();
+}
+/** what the player has produced around pos (relative position), for the level meter */
+const histReader = pl => ({read(pos, out, o, n){ out.fill(0, o, o + n); for(const [a, f] of pl.hist){ const s0 = Math.max(pos, a), s1 = Math.min(pos + n, a + f.length); for(let x = s0; x < s1; x++) out[o + x - pos] = f[x - a]; } }});
 function levelAt(e, pos){
   const n = 1024, f = new Float32Array(n); e.read(Math.max(0, Math.floor(pos) - n), f, 0, n);
   let pk = 0, s = 0; for(let i = 0; i < n; i++){ const v = Math.abs(f[i]); if(v > pk) pk = v; s += f[i] * f[i]; }
@@ -848,7 +1113,7 @@ function startJob(op, label, fn, noProject){
   busy = true; cancel = false; progress = 0; busyLabel = label;
   (async () => {
     const ev = {op};
-    try { const res = await fn(); ev.ok = true; if(res != null) ev.result = res; }
+    try { const res = await fn(); ev.ok = true; if(res != null) ev.result = res; if(op === 'bedImport' && res && 'bed' in res) ev.bed = res.bed; }
     catch(e){ ev.ok = false; if(e instanceof Cancelled) ev.cancelled = true; else ev.error = (e && e.message) || String(e); if(!(e instanceof Cancelled)) console.error(e); }
     finally { busy = false; }
     try { ev.state = JSON.parse(state()); } catch(e){}
@@ -1152,7 +1417,7 @@ const FX_OPS = new Set(['eq', 'comp', 'deess', 'dc', 'declip', 'chain']);
 /** mmse: "Müzikal gürültüyü azalt" (setting nrMmse, default off) -> ax_noise_reduce2 */
 const nrMmse = j => { const v = j && j.mmse; return v != null ? !!v : settings.nrMmse === true; };
 function nrJob(op, a, b, redDb, sensDb, label, mmse){
-  const prof = cur.noise; if(mmse == null) mmse = nrMmse(null);
+  const prof = cur.noise; if(mmse == null) mmse = nrMmse(null) && Premium.has('mmse');   // auto clean runs without MMSE when locked
   return startJob(op, 'Gürültü azaltılıyor', async () => {
     const sr = cur.sr;
     // all cores: chunks with context go to the Web Worker pool (C core in WebAssembly), results kept in order
@@ -1174,7 +1439,7 @@ function state(){
   const p = cur; if(!p) return J({open:false});
   return J({ok:true, open:true, id:p.id, name:p.name, sr:p.sr, bps:4, len:p.length(), canUndo:p.undo.length > 0, canRedo:p.redo.length > 0,
     undoLabel:p.undoLabel(), redoLabel:p.redoLabel(), clip: clip && clipProject === p.id ? clipLen : 0, noise:!!p.noise, noiseSrc: p.noise ? (p.noiseA < 0 ? 'room' : 'sel') : '',
-    noiseA:p.noiseA, noiseB:p.noiseB, segs:p.segs.length, roomDb: p.roomDb != null ? p.roomDb : -999});
+    noiseA:p.noiseA, noiseB:p.noiseB, segs:p.segs.length, roomDb: p.roomDb != null ? p.roomDb : -999, bed: bedOut(p.bed, p.bedListen)});
 }
 function closeProject(){
   stopPlay();
@@ -1257,9 +1522,10 @@ async function m4a(x, sr, kbps){
 }
 const safeName = s => (String(s || 'Auxera').replace(/[\\/:*?"<>|]+/g, '-').trim() || 'Auxera').slice(0, 80);
 
-function filePicker(accept, cb){
+function filePicker(accept, cb, onCancel){
   const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.style.display = 'none';
-  i.onchange = () => { const f = i.files && i.files[0]; i.remove(); if(f) cb(f); };
+  i.onchange = () => { const f = i.files && i.files[0]; i.remove(); if(f) cb(f); else if(onCancel) onCancel(); };
+  if(onCancel) i.addEventListener('cancel', () => { i.remove(); onCancel(); });
   document.body.appendChild(i); i.click();
 }
 async function decodeFile(file, sr){
@@ -1312,9 +1578,9 @@ async function wavRead(file, w, emit, tick, checkpoint){
         else if(w.bits === 24){ const q = v.getUint8(o) | (v.getUint8(o + 1) << 8) | (v.getInt8(o + 2) << 16); x = q / 8388608; }
         else if(w.bits === 32) x = v.getInt32(o, true) / 2147483648;
         else x = (v.getUint8(o) - 128) / 128;
-        acc += x;
+        acc = Math.fround(acc + Math.fround(x));
       }
-      out[i] = w.ch === 1 ? acc : acc / w.ch;
+      out[i] = w.ch === 1 ? acc : Math.fround(acc / w.ch);
     }
     emit(out, n);
     await tick((f0 + n) / frames);
@@ -1337,13 +1603,13 @@ let specLatest = 0;
 const AX = window.AX = {
   // ---- settings / platform ----
   settings: () => J(settings),
-  setSettings: j => { try { const o = JSON.parse(j); Object.assign(settings, o);
+  setSettings: j => { try { const o = JSON.parse(j); if('fxChains' in o && !Premium.has('zincirKaydet')) delete o.fxChains; Object.assign(settings, o);
     if('dev' in o){ const d = MIC.devs[(+o.dev || 0) - 1]; settings.devId = d ? d.deviceId : ''; }
     if('ch' in o && MIC.node && MIC.node.port) MIC.node.port.postMessage({ch: settings.ch || 'mix'});
     saveSettings(); } catch(e){} },
   resetSettings: () => { const intro = !!settings.introDone; settings = Object.assign({}, DEF, {introDone:intro}); saveSettings(); return J(settings); },
   busy: () => busy,
-  version: () => "web 0.7.0",
+  version: () => "web 0.8.0",
   hasMic: () => MIC.granted,
   askMic: () => {
     ctx();
@@ -1454,7 +1720,7 @@ const AX = window.AX = {
     if(!p.loaded || p.loading || p.needsLoad()){ kickResident(); return err('Ses yükleniyor, birazdan tekrar deneyin'); }
     const len = p.length(), a = Math.max(0, Math.floor(from)), b = to <= 0 ? len : Math.min(len, Math.floor(to));
     if(a >= b) return err('Çalınacak ses yok');
-    const pl = player = new Player(p.edl(), p.sr, a, b, who => { if(player === who){ player = null; emit('play', {end:true}); } });
+    const pl = player = new Player(playReader(p), p.sr, a, b, playDone);   // 0.8.0: with a bed, the mix
     pl.start();
     return J({ok:true});
   },
@@ -1463,7 +1729,7 @@ const AX = window.AX = {
   level: () => {
     if(rec) return rec.level + ',' + rec.rms;
     if(!player || !cur) return '';
-    const v = levelAt(player.e, player.rel()); return v[0] + ',' + v[1];
+    const v = levelAt(player.e instanceof BedMix ? histReader(player) : player.e, player.rel()); return v[0] + ',' + v[1];
   },
   // ---- recording ----
   recPrepare: a => recStartImpl('insert', a, a, true),
@@ -1507,14 +1773,14 @@ const AX = window.AX = {
   redo: () => { if(rec || busy || !cur) return err('Şu an yinelenemez'); stopPlay(); cur.doRedo(); return done(); },
   history: () => {
     const p = cur; if(!p) return err('Proje açık değil');
-    const n = p.undo.length, states = [], labels = [];
-    for(let k = 0; k <= n; k++){ states.push(k < n ? p.undo[k].segs : p.segs); labels.push(k === 0 ? 'Başlangıç' : p.undo[k-1].label); }
-    for(let j = p.redo.length - 1; j >= 0; j--){ states.push(p.redo[j].segs); labels.push(p.redo[j].label); }
+    const n = p.undo.length, states = [], labels = [], beds = [];
+    for(let k = 0; k <= n; k++){ states.push(k < n ? p.undo[k].segs : p.segs); beds.push(k < n ? p.undo[k].bed : p.bed); labels.push(k === 0 ? 'Başlangıç' : p.undo[k-1].label); }
+    for(let j = p.redo.length - 1; j >= 0; j--){ states.push(p.redo[j].segs); beds.push(p.redo[j].bed); labels.push(p.redo[j].label); }
     let orig = -1; const items = [];
     for(let k = 0; k < states.length; k++){ const len = total(states[k]); if(orig < 0 && len > 0) orig = k; const l = labels[k];
-      items.push({l, t: k < n ? 'u' : k === n ? 'c' : 'r', len, rec: /^(Kayıt|Düzeltme kaydı|Kurtarılan)/.test(l)}); }
-    const firstIn = p.first && orig >= 0 && states[orig] === p.first;
-    return J({ok:true, items, cur:n, orig: firstIn ? orig : -1, hasFirst: !!p.first, atFirst: !!p.first && p.segs === p.first});
+      items.push({l, t: k < n ? 'u' : k === n ? 'c' : 'r', len, rec: /^(Kayıt|Düzeltme kaydı|Kurtarılan)/.test(l), bed: !!beds[k]}); }
+    const firstIn = p.first && orig >= 0 && states[orig] === p.first && bedSame(beds[orig] || null, p.firstBed);
+    return J({ok:true, items, cur:n, orig: firstIn ? orig : -1, hasFirst: !!p.first, atFirst: p.atFirst()});
   },
   historyJump: k => {
     if(rec || busy || !cur) return err('Şu an yapılamaz'); stopPlay();
@@ -1524,10 +1790,12 @@ const AX = window.AX = {
   },
   revertOriginal: () => {
     if(rec || busy || !cur) return err('Şu an yapılamaz');
-    const p = cur; if(!p.first) return err('Orijinal kayıt yok'); if(p.segs === p.first) return done();
-    for(let k = 0; k < p.undo.length; k++) if(p.undo[k].segs === p.first) return AX.historyJump(k);
-    for(let j = p.redo.length - 1; j >= 0; j--) if(p.redo[j].segs === p.first) return AX.historyJump(p.undo.length + (p.redo.length - j));
-    stopPlay(); p.commit('Orijinale dön', p.first); return done();
+    const p = cur; if(!p.first) return err('Orijinal kayıt yok'); if(p.atFirst()) return done();
+    // the original state is voice first AND bed firstBed (no bed in a normal project: reverting removes the bed)
+    const isFirst = u => u.segs === p.first && bedSame(u.bed || null, p.firstBed);
+    for(let k = 0; k < p.undo.length; k++) if(isFirst(p.undo[k])) return AX.historyJump(k);
+    for(let j = p.redo.length - 1; j >= 0; j--) if(isFirst(p.redo[j])) return AX.historyJump(p.undo.length + (p.redo.length - j));
+    stopPlay(); p.commitState('Orijinale dön', p.first, p.firstBed); return done();
   },
   // ---- processing ----
   normalize: (a, b, target) => { if(!cur) return err('Proje açık değil'); const r = fullIfEmpty(a, b);
@@ -1602,6 +1870,7 @@ const AX = window.AX = {
   noiseReduce: (a, b, redDb, sensDb, json) => {
     if(!cur) return err('Proje açık değil'); if(!cur.noise) return err('Önce gürültü örneği alın');
     const r = fullIfEmpty(a, b), mm = nrMmse(parseJ(json));
+    if(mm && !Premium.has('mmse')) return Premium.locked('mmse');
     return nrJob('noiseReduce', r[0], r[1], redDb, sensDb, 'Gürültü azalt ' + Math.round(redDb) + ' dB' + (mm ? ' (müzikal gürültü azaltılmış)' : ''), mm);
   },
   breathDetect: (a, b, sens) => { if(!cur) return err('Proje açık değil'); const r = fullIfEmpty(a, b);
@@ -1691,6 +1960,7 @@ const AX = window.AX = {
       return {f0};
     }); },
   preview: (op, a, b, paramsJson) => { if(!cur) return err('Proje açık değil'); const r = fullIfEmpty(a, b), sr = cur.sr, end = Math.min(r[1], r[0] + 8 * sr);
+    if(op === 'noiseReduce' && !Premium.has('mmse') && nrMmse(parseJ(paramsJson))) return Premium.locked('mmse');
     return startJob('preview', 'Önizleme hazırlanıyor', async () => {
       let prm = {}; try { prm = JSON.parse(paramsJson || '{}'); } catch(e){}
       const n = end - r[0], out = new Float32Array(n), orig = new Float32Array(n), e = cur.edl(); let fxExtra = null;
@@ -1711,11 +1981,14 @@ const AX = window.AX = {
         fxExtra = await fxPreview(op, prm, e, r[0], out, n, sr);
       } else e.read(r[0], out, 0, n);
       await prog(1);
-      const br = {read: (pos, o, off, c) => { const src = previewOrig ? orig : out; for(let i = 0; i < c; i++){ const x = pos + i; o[off + i] = x >= 0 && x < n ? src[x] : 0; } }};
+      let br = {read: (pos, o, off, c) => { const src = previewOrig ? orig : out; for(let i = 0; i < c; i++){ const x = pos + i; o[off + i] = x >= 0 && x < n ? src[x] : 0; } }};
+      // 0.8.0: with a bed the preview plays the mix too (voice only while listening is off)
+      const pb = cur.bed, pbs = pb ? cur.sources.get(pb.src) : null;
+      if(pb && pbs){ const bm = new BedMix(br, r[0], cur.length(), pb, pbs, sr, false); bm.listen = cur.bedListen; br = bm; }
       // playback starts once the job has finished (startJob stops playback on entry)
       setTimeout(() => {
         stopPlay();
-        const pl = player = new Player(br, sr, 0, n, who => { if(player === who){ player = null; emit('play', {end:true}); } }, r[0]);
+        const pl = player = new Player(br, sr, 0, n, playDone, r[0]);
         pl.start();
       }, 0);
       return fxExtra ? {a:r[0], b:end, fx:fxExtra} : {a:r[0], b:end};
@@ -1770,6 +2043,77 @@ const AX = window.AX = {
     return fxJob('chain', 'Zincir uygulanıyor', name ? 'Zincir: ' + name : 'Zincir', a, b, steps);
   },
   importDrop: file => AX.importBlob(file),
+  // ---- 0.8.0: altlık müzik izi (docs/KOPRU-YENI.md "0.8.0") ----
+  bedImport: () => {
+    if(!Premium.has('altlik')) return Premium.locked('altlik');
+    if(!cur) return err('Proje açık değil');
+    const g = guard(); if(g) return err(g);
+    filePicker('audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg,.opus,.aif,.aiff,.caf', file => AX.bedImportBlob(file), () => emit('job', {op:'bedImport', ok:false, cancelled:true}));
+    return J({ok:true});
+  },
+  /** music file -> mono at the project rate (WAV: read as is, then the core's resampler like Android; other formats:
+   *  the browser decoder at the project rate), stored as a project source; one history step "Altlık eklendi" */
+  bedImportBlob: file => {
+    if(!Premium.has('altlik')) return Premium.locked('altlik');
+    if(!cur) return err('Proje açık değil');
+    if(!file) return err('Dosya yok');
+    setTimeout(() => emit('busy', {}), 0);
+    const p = cur;
+    return startJob('bedImport', 'Altlık içe aktarılıyor', async () => {
+      await prog(0.01);
+      const sr = p.sr, info = await wavProbe(file).catch(() => null);
+      const tmp = new Source(p.nextSrc++);   // like Project.newBedSource (ids shared with voice sources)
+      let fileSr;
+      if(info){ fileSr = info.sr; await wavRead(file, info, (x, n) => tmp.append(x, 0, n), f => prog(0.7 * f)); }
+      else {
+        let d; try { d = await decodeFile(file, sr); } catch(e){ throw new Error('Dosya çözülemedi'); }
+        fileSr = d.sr; await prog(0.5);
+        for(let o = 0; o < d.x.length; o += 1 << 18){ tmp.append(d.x, o, Math.min(1 << 18, d.x.length - o)); await prog(0.5 + 0.2 * o / d.x.length); }
+      }
+      tmp.finish();
+      if(tmp.len <= 0) throw new Error('Dosya çözülemedi');
+      let fin = tmp;
+      if(fileSr !== sr){
+        fin = new Source(p.nextSrc++);
+        await D.resampleStream({read: (pos, o, off, n) => tmp.read(pos, o, off, n, 1)}, 0, tmp.len, fileSr, sr, (y, off, k) => fin.append(y, off, k), f => prog(0.7 + 0.3 * f));
+        fin.finish(); tmp.chunks = [];
+      }
+      if(cur !== p) throw new Cancelled();
+      p.sources.set(fin.id, fin);
+      const nb = bedFresh(fin.id, file.name || 'Altlık', fin.len);
+      p.commitBed('Altlık eklendi', nb); p.saveSoon(); refreshStorage();
+      return {bed: bedOut(p.bed, p.bedListen)};
+    });
+  },
+  bedImportDrop: file => AX.bedImportBlob(file),
+  /** partial settings; one history step "Altlık ayarı" only if a value really changed; "listen" stays out of history */
+  bedSet: json => {
+    const g = guard(); if(g) return err(g);
+    const p = cur; if(!p.bed) return err('Altlık yok');
+    if(!Premium.has('altlik')) return Premium.locked('altlik');
+    let j; try { j = JSON.parse(json); } catch(e){ j = null; }
+    if(!j || typeof j !== 'object' || Array.isArray(j)) return err('Geçersiz ayar');
+    if('listen' in j) setBedListen(jBool(j.listen, p.bedListen));
+    const nb = bedWith(p.bed, j);
+    if(!bedSame(nb, p.bed)){ stopPlay(); p.commitBed('Altlık ayarı', nb); }
+    return done({bed: bedOut(p.bed, p.bedListen)});
+  },
+  bedRemove: () => {
+    const g = guard(); if(g) return err(g);
+    const p = cur; if(!p.bed) return err('Altlık yok');
+    stopPlay(); p.commitBed('Altlık kaldırıldı', null);
+    return done({bed: null});
+  },
+  bedGet: () => cur ? J({bed: bedOut(cur.bed, cur.bedListen), ok:true}) : err('Proje açık değil'),
+  bedListen: on => { if(!cur) return err('Proje açık değil'); setBedListen(!!on); return J({ok:true, listen: !!on}); },
+  bedPeaks: (start, spp, cols) => {
+    const p = cur; if(!p || cols <= 0) return '';
+    const bed = p.bed, s = bed ? p.sources.get(bed.src) : null; if(!bed || !s) return '';
+    return b64i16(bedPeaksOf(p.edl(), bed, s, p.sr, start, Math.max(0.001, spp), Math.min(cols, 8192)));
+  },
+  // ---- 0.8.0: premium layer (off on the web; ?premiumtest=1 = developer test toggle) ----
+  premium: () => J(Premium.state()),
+  premiumTest: on => Premium.setTest(!!on),
   previewAB: orig => { previewOrig = !!orig; },
   job: () => J({busy, label:busyLabel, p:progress}),
   cancelJob: () => { cancel = true; },
@@ -1869,22 +2213,28 @@ const AX = window.AX = {
   },
   clearHistory: keep => {
     const g = guard(); if(g) return err(g); stopPlay();
-    const before = cur.bytes(); cur.undo = []; cur.redo = []; if(!keep) cur.first = cur.segs.length ? cur.segs : null; cur.gc(); cur.save(); refreshStorage();
+    const before = cur.bytes(); cur.undo = []; cur.redo = []; if(!keep){ cur.first = cur.segs.length ? cur.segs : null; cur.firstBed = cur.first ? cur.bed : null; } cur.gc(); cur.save(); refreshStorage();
     return done({freed: Math.max(0, before - cur.bytes())});
   },
   // ---- export ----
   export: optsJson => {
     if(!cur) return err('Proje açık değil');
     let o; try { o = JSON.parse(optsJson); } catch(e){ return err('Geçersiz seçenek'); }
+    const f32 = o.fmt === 'wav32' || o.fmt === 'wav32f';   // "wav32" (Android name) = "wav32f": 32-bit float, never clipped
+    if(f32 && !Premium.has('wav32')) return Premium.locked('wav32');
     const r = fullIfEmpty(o.a || 0, o.b || 0); if(r[1] <= r[0]) return err('Dışa aktarılacak ses yok');
     return startJob('export', 'Dışa aktarılıyor', async () => {
       const fmt = o.fmt || 'wav16', name = safeName(o.name || cur.name), outSr = +o.outSr > 0 ? +o.outSr : cur.sr;
+      // 0.8.0: with a bed the mix is exported ("bed": false = voice only); independent of the listen switch
+      const ep = cur, eb = ep.bed, ebs = eb ? ep.sources.get(eb.src) : null, ebm = eb && ebs && jBool(o.bed, true) ? new BedMix(ep.edl(), 0, ep.length(), eb, ebs, ep.sr, false) : null;
+      const er = ebm || ep.edl();
+      try {
       if(/^wav/.test(fmt)){
-        const blob = await wavStream(cur.edl(), r[0], r[1], cur.sr, outSr, fmt === 'wav32f' ? 32 : fmt === 'wav24' ? 24 : 16);
+        const blob = await wavStream(er, r[0], r[1], cur.sr, outSr, f32 ? 32 : fmt === 'wav24' ? 24 : 16);
         lastExport = {blob, name: name + '.wav', mime: blob.type};
         return {name: lastExport.name, bytes: blob.size, mime: blob.type};
       }
-      let x = await renderRange(cur.edl(), r[0], r[1]);
+      let x = await renderRange(er, r[0], r[1]);
       x = await resample(x, cur.sr, outSr); await prog(0.4);
       let blob, ext;
       if(fmt === 'mp3'){ blob = await mp3(x, outSr, +o.kbps || 192); ext = 'mp3'; }
@@ -1892,6 +2242,7 @@ const AX = window.AX = {
       else { blob = wav(x, outSr, fmt === 'wav24' ? 24 : 16); ext = 'wav'; }
       lastExport = {blob, name: name + '.' + ext, mime: blob.type};
       return {name: lastExport.name, bytes: blob.size, mime: blob.type};
+      } finally { if(ebm) ebm.free(); }
     });
   },
   saveExport: () => {
@@ -1921,6 +2272,9 @@ const AX = window.AX = {
     else AX.saveExport();
   },
 };
+
+// test hook (tools/wasm/webtest/bed.js): only with ?axtest=1 in the address
+try { if(/[?&]axtest=1(&|$)/.test(location.search)) AX.__t = {BedMix, playReader: () => playReader(cur), cur: () => cur, axExp, player: () => player}; } catch(e){}
 
 // =====================================================================================
 // boot: load the project index, then start the UI

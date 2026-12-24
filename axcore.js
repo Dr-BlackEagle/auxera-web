@@ -293,12 +293,45 @@ async function resampleStream(r, a, b, sr, outSr, sink, tick){
   return n;
 }
 
+// ---------------------------------------------------------------- 0.8.0: altlık (bed) ducking and mixing
+/** Ducking gain for the music bed (ax_duck_*). gain(voice, voff, out, ooff, n): out[i] = linear gain (<= 1); streaming,
+ *  block size independent. The caller feeds voice lookahead() samples ahead of the target block (see BedMix). */
+class DuckNative {
+  constructor(sr, amountDb, thrDb, atkMs, relMs, lookMs){
+    this.h = E.ax_duck_new(sr, amountDb, thrDb, atkMs, relMs, lookMs); if(!this.h) throw new Error('Bellek yetersiz');
+    this.cap = 0; this.vp = 0; this.gp = 0;
+  }
+  lookahead(){ return this.h ? E.ax_duck_lookahead(this.h) : 0; }
+  gain(voice, voff, out, ooff, n){
+    if(n < 1) return;
+    const h = H(E);
+    if(n > this.cap){ h.free(this.vp, this.gp); this.cap = Math.max(n, 4096); this.vp = h.alloc(this.cap * 4); this.gp = h.alloc(this.cap * 4); }
+    h.f32(this.vp, n).set(voice.subarray(voff, voff + n));
+    E.ax_duck_gain(this.h, this.vp, this.gp, n);
+    out.set(h.f32(this.gp, n), ooff);
+  }
+  free(){ if(this.h){ E.ax_duck_free(this.h); this.h = 0; } H(E).free(this.vp, this.gp); this.vp = this.gp = 0; this.cap = 0; }
+}
+let mixCap = 0, mixP = 0;
+/** out[ooff+i] = (float)(voice[i] + (bed[i] * g) * gain[i]) (ax_mix_bed; gain null = 1). */
+function mixBed(voice, voff, bed, boff, gain, goff, g, out, ooff, n){
+  if(n < 1) return;
+  const h = H(E);
+  if(n > mixCap){ h.free(mixP); mixCap = Math.max(n, 4096); mixP = h.alloc(mixCap * 16); }
+  const vp = mixP, bp = mixP + mixCap * 4, gp = mixP + mixCap * 8, op = mixP + mixCap * 12;
+  h.f32(vp, n).set(voice.subarray(voff, voff + n)); h.f32(bp, n).set(bed.subarray(boff, boff + n));
+  if(gain) h.f32(gp, n).set(gain.subarray(goff, goff + n));
+  E.ax_mix_bed(vp, bp, gain ? gp : 0, g, op, n);
+  out.set(h.f32(op, n), ooff);
+}
+const hasBed = () => !!(E && E.ax_duck_new && E.ax_mix_bed);
+
 window.AXCORE = {
   ready: (async () => {
     mod = await compile();
     E = (await WebAssembly.instantiate(mod, {})).exports;
     Object.assign(D, {noiseProfile, noiseReduce, parallelNR, spectralRepair, spectralFill, healGap, declick, LoudMeter, loudness, gainLimit, Dehum, resample, resampleStream, spectrogramPar: spectrogram,
-      FxNative, eqCurve, hasDeclip, declipLevel, chunkJob});
+      FxNative, eqCurve, hasDeclip, declipLevel, chunkJob, DuckNative, mixBed, hasBed});
     pool.start();
     return true;
   })(),
