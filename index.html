@@ -1455,7 +1455,7 @@ const PHONE_ORDER = {
 };
 const PHONE = matchMedia('(max-width:599.98px),(max-height:599.98px)');
 const toolsOf = tab => {
-  const l = TOOLS[tab].filter(t=>!t.avail || t.avail()), o = PHONE.matches && PHONE_ORDER[tab];
+  const l = TOOLS[tab].filter(t=>!t.avail || t.avail()), o = PHONE_ORDER[tab];  // 0.10.2: kullanıcı sırası her ekranda
   return o ? l.slice().sort((a, b)=>(o.indexOf(a.id)+1 || 99) - (o.indexOf(b.id)+1 || 99)) : l;
 };
 const curTools = ()=> toolsOf(S.tab);
