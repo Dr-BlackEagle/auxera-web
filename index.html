@@ -2698,6 +2698,22 @@ function runJob(res, cb){
   showBusy();
   return true;
 }
+/** 0.11.2: dışa aktarma tek adım. "Cihaza kaydet"/"Paylaş" önce dosyayı hazırlar, bitince doğrudan kaydeder/paylaşır.
+ *  Web'de paylaşım kullanıcı dokunuşu ister: orada hazır olunca "Paylaş" düğmesi çıkar. */
+function exportAct(kind, start, resId, nameOf){
+  const res = $(resId); if(res) res.innerHTML = '';
+  start(r=>{
+    const el = $(resId); if(!el) return;
+    const nm = esc((r && r.name) || nameOf()), sz = r && r.bytes ? ' · '+fmtBytes(r.bytes) : '';
+    const webShare = kind==='share' && !!AX.downloadExport;
+    el.innerHTML = `<div class="hint" style="margin-top:16px"><b style="color:var(--text)">${nm}</b>${sz} ${webShare ? 'hazır.' : kind==='save' ? 'kaydediliyor…' : 'paylaşılıyor…'}</div>
+      <div class="btns"><button class="btn" data-x="save">${ic('save')}Yeniden kaydet</button><button class="btn ${webShare?'pri':''}" data-x="share">${ic('share')}Paylaş</button></div>`;
+    el.querySelector('[data-x=save]').onclick = ()=>AX.saveExport();
+    el.querySelector('[data-x=share]').onclick = ()=>AX.shareExport();
+    sheetReveal(el);
+    if(!webShare){ if(kind==='save') AX.saveExport(); else AX.shareExport(); }
+  });
+}
 function showBusy(){
   S.busy = true;
   if(!busyEl){
@@ -3680,7 +3696,7 @@ function sheetExport(){
     <div class="seg" id="xSr"><button data-v="0">Proje (${(S.sr/1000).toString().replace('.',',')} kHz)</button><button data-v="44100">44,1 kHz</button><button data-v="48000">48 kHz</button></div>
     <div class="row"><label>Aralık</label></div>
     <div class="seg" id="xRng"><button data-v="all">Tüm kayıt</button><button data-v="sel" ${selOrNull()?'':'disabled'}>Seçim${selOrNull()?' · '+fmtDur(S.sel.b-S.sel.a,S.sr):''}</button></div>
-    <div class="btns"><button class="btn pri" id="xGo">${ic('export')}Dışa aktar</button></div>
+    <div class="btns"><button class="btn pri" id="xGo">${ic('save')}Cihaza kaydet</button><button class="btn" id="xGoS">${ic('share')}Paylaş</button></div>
     <div id="xRes"></div>`);
   const mark = (id, v)=>$(id).querySelectorAll('button').forEach(b=>b.classList.toggle('on', b.dataset.v===String(v)));
   const sync = ()=>{ mark('xFmt', fmt); $('xF32').classList.toggle('hide', fmt!=='wav32'); $('xKbRow').style.display = (fmt==='mp3'||fmt==='m4a')? '' : 'none'; if(fmt==='mp3'||fmt==='m4a') mark('xKb', kb[fmt]); mark('xSr', outSr===S.sr?0:outSr); mark('xRng', useSel?'sel':'all'); };
@@ -3713,22 +3729,15 @@ function sheetExport(){
     if(v==='acx') deliveryCheck();
   });
   sync();
-  $('xGo').onclick = ()=>{
+  const go = kind=>{
     const name = $('xName').value.trim() || S.st.name;
+    if(fmt==='wav32' && Premium.gate('wav32')) return;
     AX.setSettings(JSON.stringify({fmt, outSr, mp3:kb.mp3, m4a:kb.m4a})); Object.assign(S.settings,{fmt,outSr,mp3:kb.mp3,m4a:kb.m4a});
     const s = useSel && selOrNull();
     const opts = {fmt, kbps: fmt==='m4a'? Math.min(256,kb.m4a) : kb.mp3, outSr, name, a: s? s.a:0, b: s? s.b:0};
-    if(fmt==='wav32' && Premium.gate('wav32')) return;
-    runJob(AX.export(JSON.stringify(opts)), ev=>{
-      if(!ev.ok) return;
-      const r = ev.result;
-      $('xRes').innerHTML = `<div class="hint" style="margin-top:16px"><b style="color:var(--text)">${esc(r.name)}</b> · ${fmtBytes(r.bytes)} hazır.</div>
-        <div class="btns"><button class="btn" id="xSave">${ic('save')}Cihaza kaydet</button><button class="btn pri" id="xShare">${ic('share')}Paylaş</button></div>`;
-      $('xSave').onclick = ()=>AX.saveExport();
-      $('xShare').onclick = ()=>AX.shareExport();
-      sheetReveal($('xRes'));
-    });
+    exportAct(kind, done=>runJob(AX.export(JSON.stringify(opts)), ev=>{ if(ev.ok) done(ev.result); }), 'xRes', ()=>name);
   };
+  $('xGo').onclick = ()=>go('save'); $('xGoS').onclick = ()=>go('share');
 }
 $('eExport').onclick = ()=>{ stopPlay(); sheetExport(); };
 
@@ -4634,7 +4643,7 @@ function mtSheetExport(){
     <div class="seg" id="mxSr"><button data-v="0">Proje (${(S.sr/1000).toString().replace('.',',')} kHz)</button><button data-v="44100">44,1 kHz</button><button data-v="48000">48 kHz</button></div>
     <div class="row"><label>Aralık</label></div>
     <div class="seg" id="mxRng"><button data-v="all">Tüm montaj · ${fmtDur(mtLen(), S.sr)}</button><button data-v="sel" ${M.tsel?'':'disabled'}>Seçim${M.tsel?' · '+fmtDur(M.tsel.b - M.tsel.a, S.sr):''}</button></div>
-    <div class="btns"><button class="btn pri" id="mxGo">${ic('export')}Dışa aktar</button></div>
+    <div class="btns"><button class="btn pri" id="mxGo">${ic('save')}Cihaza kaydet</button><button class="btn" id="mxGoS">${ic('share')}Paylaş</button></div>
     <div id="mxRes"></div>`);
   const INFO = {mix:'Ses ve müzik birlikte, çalmadaki gibi: iz efektleri, kısma, Sessiz/Tek dinle ve Son ses dahil.', voice:'Yalnız ses izi: parçalar, iz efektleri ve seviye; Son ses’ten önce.', music:'Yalnız müzik izi: parçalar, EQ, seviye ve kısma; Son ses’ten önce.'};
   const mark = (id, v)=>$(id).querySelectorAll('button').forEach(b=>b.classList.toggle('on', b.dataset.v===String(v)));
@@ -4645,19 +4654,14 @@ function mtSheetExport(){
   $('mxFmt').onclick = e=>{ const b = e.target.closest('button'); if(!b) return; if(b.dataset.v==='wav32' && Premium.gate('wav32')) return; fmt = b.dataset.v; sync(); };
   segBind('mxKb', v=>{ kb[fmt] = +v; }); segBind('mxSr', v=>{ outSr = +v; }); segBind('mxRng', v=>{ useSel = v==='sel'; });
   sync();
-  $('mxGo').onclick = ()=>{
+  const go = kind=>{
     if(fmt==='wav32' && Premium.gate('wav32')) return;
     const name = $('mxName').value.trim() || 'Montaj';
     fxSave({fmt, outSr, mp3:kb.mp3, m4a:kb.m4a, mtWhat:what});
     const o = {what, fmt, outSr, kbps:fmt==='m4a' ? Math.min(256, kb.m4a) : kb.mp3, name, a:useSel && M.tsel ? M.tsel.a : 0, b:useSel && M.tsel ? M.tsel.b : 0};
-    runJob(MtApi.exp(o), ev=>{
-      if(!ev.ok || !$('mxRes')) return;
-      const r = ev.result || {};
-      $('mxRes').innerHTML = `<div class="hint" style="margin-top:16px"><b style="color:var(--text)">${esc(r.name||name)}</b>${r.bytes ? ' · '+fmtBytes(r.bytes) : ''} hazır.</div>
-        <div class="btns"><button class="btn" id="mxSave">${ic('save')}Cihaza kaydet</button><button class="btn pri" id="mxShare">${ic('share')}Paylaş</button></div>`;
-      $('mxSave').onclick = ()=>AX.saveExport(); $('mxShare').onclick = ()=>AX.shareExport(); sheetReveal($('mxRes'));
-    });
+    exportAct(kind, done=>runJob(MtApi.exp(o), ev=>{ if(ev.ok) done(ev.result || {}); }), 'mxRes', ()=>name);
   };
+  $('mxGo').onclick = ()=>go('save'); $('mxGoS').onclick = ()=>go('share');
 }
 $('mtExport').onclick = mtSheetExport;
 /** İş olayları (mtImport, mtMeasure, mtExport): mt varsa uygulanır. */
