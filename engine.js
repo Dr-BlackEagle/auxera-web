@@ -1401,18 +1401,23 @@ const MtOps = {
   paste(cs, bd, at, sr, gen, voice){
     return MtOps.wrap(() => { const r = BedOps.paste(MtOps.box(cs), bd, at, sr, gen), res = MtOps.res(MtOps.unbox(r.bed)); res.ids.push(...r.ids); res.extra.shrunk = !!r.extra.shrunk; return res; }, voice);
   },
-  /** the selected clips move together by delta; a clip outside the group stops the whole group (no jumping), not left of 0 */
-  move(cs, ids, delta, voice){
+  /** the selected clips move together by delta; a clip outside the group stops the whole group (no jumping), not left of 0.
+   *  ripple (0.10.3): every clip after the first selected one joins the group; a clamp gives extra.reason */
+  move(cs, ids, delta, voice, ripple){
     MtOps.need(cs, ids, voice); const sel = new Set(ids);
-    let maxR = BED_INF, maxL = BED_INF;
+    if(ripple){ const first = cs.findIndex(c => sel.has(c.id)); if(first >= 0) for(let i = first + 1; i < cs.length; i++) sel.add(cs[i].id); }
+    let maxR = BED_INF, maxL = BED_INF, maxL0 = BED_INF;
     for(let i = 0; i < cs.length; i++){
       const g = cs[i]; if(!sel.has(g.id)) continue;
-      maxL = Math.min(maxL, g.pos);
+      maxL0 = Math.min(maxL0, g.pos);
       for(let k = i + 1; k < cs.length; k++) if(!sel.has(cs[k].id)){ maxR = Math.min(maxR, cs[k].pos - clipEnd(g)); break; }
       for(let k = i - 1; k >= 0; k--) if(!sel.has(cs[k].id)){ maxL = Math.min(maxL, g.pos - clipEnd(cs[k])); break; }
     }
-    const d = Math.max(-Math.max(0, maxL), Math.min(Math.max(0, maxR), delta)) + 0;
+    const lim = Math.min(maxL, maxL0);
+    const d = Math.max(-Math.max(0, lim), Math.min(Math.max(0, maxR), delta)) + 0;
     const res = MtOps.res(cs); res.ids.push(...ids); res.extra.delta = d;
+    if(ripple) res.extra.ripple = true;
+    if(d !== delta) res.extra.reason = delta > 0 ? 'Sağdaki parçaya değiyor' : maxL < maxL0 ? 'Soldaki parçaya değiyor' : 'Başlangıçtan öteye gidemez';
     if(d === 0){ res.changed = false; return res; }
     const out = cs.map(c => sel.has(c.id) ? clipAt(c, c.pos + d, c.len, c.srcStart, c.fadeIn, c.fadeOut, c.id) : c);
     out.sort((x, y) => x.pos - y.pos); res.cs = out; return res;
@@ -1461,7 +1466,9 @@ const MtOps = {
     let t = Math.max(speech - 20, noise + 6); t = Math.min(t, speech - 6);
     return Math.max(-70, Math.min(-20, t));
   },
-  /** split the selected (else all) voice clips in the middle of every inner silence ≥ minSilMs; the sound stays */
+  /** 0.10.3: every sentence clip covers its voiced part + ~80 ms pad each side (≤ half the silence); the silence between
+   *  sentences stays OUTSIDE the clips (a real gap); the source is unchanged, so extending an edge brings it back.
+   *  Edge silences ≥ minSilMs are trimmed the same way; a piece < 50 ms merges with its neighbour. ids: the new pieces */
   sentences(cs, ids, snap, threshDb, minSilMs, sr, gen){
     let targets;
     if(!ids.length) targets = cs.slice();
@@ -1470,25 +1477,59 @@ const MtOps = {
     const fr = targets.map(c => MtOps.frames(snap, c, sr));
     const thr = isFinite(threshDb) ? Math.max(-100, Math.min(0, threshDb)) : MtOps.autoThresh(fr);
     const hop = Math.max(1, jround(0.01 * sr)), minF = Math.max(1, jround(Math.max(50, minSilMs) / 1000 / 0.01)), m = bMinLen(sr);
-    const cuts = [];
-    for(let t = 0; t < targets.length && thr === thr; t++){
-      const c = targets[t], d = fr[t]; let i = 0;
-      while(i < d.length){
-        if(d[i] >= thr){ i++; continue; }
-        let j = i; while(j < d.length && d[j] < thr) j++;
-        if(i > 0 && j < d.length && j - i >= minF){ const at = c.pos + Math.floor((i * hop + j * hop) / 2); if(at - c.pos >= m && clipEnd(c) - at >= m) cuts.push(at); }
-        i = j;
+    const pad = jround(0.08 * sr), tix = new Map(), plan = [];
+    let splits = 0, any = false;
+    for(let t = 0; t < targets.length; t++){
+      const c = targets[t], d = fr[t]; tix.set(c.id, t);
+      let segs = [];
+      if(thr === thr){
+        let s0 = 0, voiced = false, i = 0;
+        while(i < d.length){
+          if(d[i] >= thr){ voiced = true; i++; continue; }
+          let j = i; while(j < d.length && d[j] < thr) j++;
+          if(j - i >= minF){
+            const a0 = i * hop, a1 = j * hop;
+            if(i === 0 && j === d.length){ s0 = -1; break; }
+            else if(i === 0) s0 = Math.max(0, a1 - pad);
+            else if(j === d.length){ segs.push([s0, Math.min(c.len, a0 + pad)]); s0 = -2; break; }
+            else { const p = Math.min(pad, Math.floor((a1 - a0) / 2)); segs.push([s0, a0 + p]); s0 = a1 - p; }
+          }
+          i = j;
+        }
+        if(s0 === -1 || !voiced) segs = [];
+        else if(s0 >= 0) segs.push([s0, c.len]);
+      }
+      let merged = true;
+      while(merged && segs.length > 1){
+        merged = false;
+        for(let k = 0; k < segs.length; k++){
+          const g = segs[k];
+          if(g[1] - g[0] < m){
+            const o = k + 1 < segs.length ? k + 1 : k - 1, h = segs[o];
+            segs[Math.min(k, o)] = [Math.min(g[0], h[0]), Math.max(g[1], h[1])]; segs.splice(Math.max(k, o), 1);
+            merged = true; break;
+          }
+        }
+      }
+      if(segs.length === 1 && segs[0][1] - segs[0][0] < m) segs = [];
+      const same = !segs.length || (segs.length === 1 && segs[0][0] === 0 && segs[0][1] === c.len);
+      if(same) plan.push(null); else { any = true; splits += segs.length - 1; plan.push(segs); }
+    }
+    const res = MtOps.res(cs); res.extra.splits = splits; res.extra.threshDb = thr === thr ? jround(thr * 10) / 10 : null;
+    if(!any){ res.changed = false; return res; }
+    const out = [];
+    for(const c of cs){
+      const t = tix.get(c.id), f = t !== undefined ? plan[t] : null;
+      if(!f){ out.push(c); continue; }
+      const n = f.length;
+      for(let k = 0; k < n; k++){
+        const [s0, e0] = f[k], fi = k === 0 && s0 === 0 ? c.fadeIn : 0, fo = k === n - 1 && e0 === c.len ? c.fadeOut : 0;
+        const nid = k === 0 ? c.id : gen();
+        out.push(clipAt(c, c.pos + s0, e0 - s0, c.srcStart + s0, fi, fo, nid));
+        if(k > 0) res.ids.push(nid);
       }
     }
-    const res = MtOps.res(cs); res.extra.splits = cuts.length; res.extra.threshDb = thr === thr ? jround(thr * 10) / 10 : null;
-    if(!cuts.length){ res.changed = false; return res; }
-    let b = MtOps.box(cs);
-    for(const at of cuts){
-      let id = -1; for(const c of b.clips) if(c.pos < at && at < clipEnd(c)) id = c.id;
-      if(id < 0) continue;
-      const r = BedOps.split(b, id, at, sr, gen); b = r.bed; res.ids.push(r.ids[1]);
-    }
-    res.cs = MtOps.unbox(b); return res;
+    res.cs = out; return res;
   },
   check: cs => cs.length ? BedOps.check(bedFresh(cs)) : null,
 };
@@ -1727,7 +1768,7 @@ const mtBoards = p => { const mine = p.id === mtBoardProject; return {voice: min
 const mtJson = p => p.montage ? p.montage.uiJson(mtBoards(p)) : null;
 function mtDone(p, o){ o = o || {}; o.ok = true; o.mt = mtJson(p); p.saveSoon(); return J(o); }
 const mtPlaying = () => !!player && player.e instanceof MontageMix;
-const mtLockedErr = voice => J({ok:false, locked: voice ? 'voice' : 'music', error: voice ? 'Ses izi kilitli' : 'Müzik izi kilitli'});
+const mtLockedErr = voice => J({ok:false, locked: voice ? 'voice' : 'music', error: voice ? 'Ses izi kilitli' : 'Müzik izi kilitli', reason: 'İz kilitli'});
 /** voice effect chain: only eq/comp/deess/lufs; the others are dropped */
 function mtFxChain(inp, dropped){
   const out = [];
@@ -3385,7 +3426,7 @@ const AX = window.AX = {
             if(ix < 0) throw bErr(voice ? 'Ses parçası bulunamadı' : 'Müzik parçası bulunamadı');
             d = jround(jNum(j.pos, cs[ix].pos)) - cs[ix].pos;
           }
-          r = MtOps.move(cs, ids, d, voice); label = kind + ' taşı'; break;
+          r = MtOps.move(cs, ids, d, voice, jBool(j.ripple, false)); label = kind + ' taşı'; break;
         }
         case 'trim': r = MtOps.trim(cs, jInt(j.clip, 0), jStr(j.edge, ''), jround(jNum(j.to, 0)), sr, voice); label = kind + ' kırp'; break;
         case 'clip': r = MtOps.clipSet(cs, MtOps.ids(j), j, sr, voice); label = kind + ' parça ayarı'; break;
