@@ -3834,7 +3834,7 @@ const MT_SNAP_PX = 10, MT_EDGE_PX = 12, MT_EDGE = 16;
 const MT_TRK = {voice:{n:'Ses', el:'mtkV', lane:'mtLaneV', info:'mtInfoV', col:'#2fe0c0', colSel:'#bff7ec', box:'rgba(47,224,192,0.10)', boxSel:'rgba(47,224,192,0.22)', edge:'rgba(47,224,192,0.5)', edgeSel:'#d9fff7'},
                 music:{n:'Müzik', el:'mtkM', lane:'mtLaneM', info:'mtInfoM', col:'#a796e6', colSel:'#d0c4ff', box:'rgba(143,127,208,0.13)', boxSel:'rgba(167,150,230,0.26)', edge:'rgba(167,150,230,0.55)', edgeSel:'#e2daff'}};
 const MT_DUCK = {on:true, amountDb:-10, thrDb:-40, atk:80, rel:600, look:120};
-const M = {mt:null, track:'voice', ids:[], tsel:null, cursor:0, start:0, spp:100, playing:false, ppos:-1, rev:0, W:300, drag:null, warn:{}, ripple:false};   // ripple: "Sonrakileri de kaydır" (yalnız bu oturum)
+const M = {mt:null, track:'voice', ids:[], tsel:null, cursor:0, start:0, spp:100, playing:false, ppos:-1, rev:0, W:300, drag:null, warn:{}, ripple:false, multi:false};   // ripple: "Sonrakileri de kaydır", multi: "Çoklu seç" (yalnız bu oturum)
 const MtApi = {
   open(){ try{ return J(AX.mtOpen()); }catch(e){ return null; } },
   state(){ try{ return AX.mtState ? J(AX.mtState()) : null; }catch(e){ return null; } },
@@ -3978,6 +3978,7 @@ function mtPaintLane(tr){
   const pad = 4*d, top = pad, hh = ch - 2*pad, lbl = 16*d, wTop = top + lbl, wH = hh - lbl - 3*d, mid = wTop + wH/2;
   const g = wH/2/32767*mtNormOf(tr);   // dalga, iz seviyesinden bağımsız net görünsün
   const dr = M.drag && M.drag.prev && M.drag.track===tr ? M.drag.prev : null;   // sürükleme önizlemesi: id → {pos, len, shift}
+  const up = M.drag && M.drag.lift && M.drag.track===tr ? new Set(M.drag.group) : null;   // basılı tutunca kalkan parçalar
   // yerinde duran parçalar: izin görünen aralığı tek AX.mtPeaks çağrısıyla (çok parçalı uzun projede de tek çağrı / kare)
   const g0 = Math.floor(M.start/sppD), tkey = 'T|'+tr+'|'+g0+'|'+cw; let tpk = mtCache.m.get(tkey);
   if(tpk===undefined){ tpk = MtApi.peaks(tr, g0*sppD, sppD, cw + 2); mtCache.m.set(tkey, tpk); }
@@ -3985,7 +3986,10 @@ function mtPaintLane(tr){
   mtClips(tr).forEach((k0, idx)=>{
     const pv = dr && dr.get(k0.id), k = pv ? Object.assign({}, k0, pv) : k0;
     const x0 = mtX(k.pos)*d, x1 = mtX(mtEnd(k))*d; if(x1 < 0 || x0 > cw) return;
-    const w = Math.max(2, x1 - x0), on = sel.has(k.id);
+    const w = Math.max(2, x1 - x0), on = sel.has(k.id), lf = up && up.has(k.id);
+    c.save();
+    if(lf){ c.translate(0, -3*d); c.fillStyle = 'rgba(0,0,0,0.55)'; c.shadowColor = 'rgba(0,0,0,0.75)'; c.shadowBlur = 12*d; c.shadowOffsetY = 5*d;
+      c.beginPath(); c.roundRect ? c.roundRect(x0, top, w, hh, 6*d) : c.rect(x0, top, w, hh); c.fill(); c.shadowColor = 'transparent'; }
     c.fillStyle = quiet ? 'rgba(110,110,130,0.10)' : on ? K.boxSel : K.box;
     c.beginPath(); c.roundRect ? c.roundRect(x0, top, w, hh, 6*d) : c.rect(x0, top, w, hh); c.fill();
     const a = Math.max(0, Math.floor(x0)), b = Math.min(cw, Math.ceil(x1));
@@ -4010,6 +4014,8 @@ function mtPaintLane(tr){
     c.strokeStyle = on ? K.edgeSel : quiet ? 'rgba(120,120,140,0.35)' : K.edge; c.lineWidth = (on ? 2 : 1)*d;
     c.beginPath(); c.roundRect ? c.roundRect(x0 + c.lineWidth/2, top + c.lineWidth/2, w - c.lineWidth, hh - c.lineWidth, 6*d) : c.rect(x0, top, w, hh); c.stroke();
     if(on && w > 24*d){ c.fillStyle = K.edgeSel; for(const x of [x0 + 3*d, x1 - 6*d]) c.fillRect(x, mid - 10*d, 3*d, 20*d); }   // tutma yerleri
+    if(lf){ c.strokeStyle = '#ffffff'; c.lineWidth = 2.5*d; c.beginPath(); c.roundRect ? c.roundRect(x0 + d, top + d, w - 2*d, hh - 2*d, 6*d) : c.rect(x0, top, w, hh); c.stroke(); }
+    c.restore();
   });
   if(T.lock){ c.fillStyle = 'rgba(255,196,77,0.06)'; c.fillRect(0, 0, cw, ch); }
   if(M.tsel && M.tsel.track===tr){ c.fillStyle = '#8fa6ff'; for(const t of [M.tsel.a, M.tsel.b]) c.fillRect(Math.round(mtX(t)*d) - 1, 0, 2, ch); }
@@ -4055,7 +4061,7 @@ function mtUi(){
 function mtCap(){
   const el = $('mtCap'), cs = mtSelClips(), T = mtT(M.track);
   el.classList.toggle('mus', M.track==='music');
-  el.innerHTML = `<i></i><b>${M.track==='voice' ? 'Ses izi' : 'Müzik izi'}</b><span>${T && T.lock ? '· kilitli · ' : '· '}${M.tsel ? 'zaman seçimi '+fmtDur(M.tsel.b - M.tsel.a, S.sr) : cs.length ? cs.length+' parça seçili' : 'parçaya dokunun · uzun basınca çoklu seçim'}</span>`;
+  el.innerHTML = `<i></i><b>${M.track==='voice' ? 'Ses izi' : 'Müzik izi'}</b><span>${T && T.lock ? '· kilitli · ' : '· '}${M.tsel ? 'zaman seçimi '+fmtDur(M.tsel.b - M.tsel.a, S.sr) : cs.length ? cs.length+' parça seçili'+(M.multi ? ' · çoklu seçim açık' : '') : M.multi ? 'çoklu seçim açık · parçalara dokunun' : MOUSE ? 'parçaya tıklayın · sürükleyin · Shift ile çoklu seçim' : 'parçaya dokunun · basılı tutup sürükleyin'}</span>`;
 }
 function mtNeed(n){
   const T = mtT(M.track); if(!T) return false;
@@ -4078,6 +4084,7 @@ const MT_TOOLS = [
   {id:'mnr10', l:'10 ms ▶', i:'nr', need:'clips', fn:()=>mtNudge(10)},
   {id:'mnl100', l:'◀ 100 ms', i:'nl', need:'clips', fn:()=>mtNudge(-100)},
   {id:'mnr100', l:'100 ms ▶', i:'nr', need:'clips', fn:()=>mtNudge(100)},
+  {id:'mmulti', l:'Çoklu seç', i:'all', need:'', tog:'multi', fn:()=>mtMulti()},
   {id:'mrip', l:'Sonrakileri de kaydır', i:'ripple', need:'', tog:'ripple', fn:()=>mtRipple()},
   {id:'mgain', l:'Seviye', i:'gain', need:'tgt', fn:()=>mtSheetGain()},
   {id:'mfin', l:'Yumuşak giriş', i:'fin', need:'tgt', fn:()=>mtSheetFade('in')},
@@ -4096,6 +4103,7 @@ const MT_TOOL_END = [{id:'mmaster', l:'Son ses', i:'lufs', need:'', acc:1, fn:()
 const MT_HELP = {
   msplit:'Seçili parçayı (yoksa imleçtekini) imleçte ikiye böler; ses değişmez.', mdel:'Seçili parçaları (ya da zaman seçimini) siler; boşluk kalır.',
   mcopy:'Seçili parçaları (ya da zaman seçimini) bu izin panosuna kopyalar.', mpaste:'Panoyu imlece yapıştırır; komşuya çarparsa kısaltılır.',
+  mmulti:'Açıkken dokunduğunuz her parça seçime eklenir ya da çıkar; basılı tutup sürükleyince seçilenlerin hepsi birlikte taşınır.',
   mrip:'Açıkken taşınan parçadan sonraki tüm parçalar da aynı miktarda kayar (bu oturum için).', mnl10:'Seçili parçaları 10 ms sola kaydırır.', mnr10:'Seçili parçaları 10 ms sağa kaydırır.', mnl100:'Seçili parçaları 100 ms sola kaydırır.', mnr100:'Seçili parçaları 100 ms sağa kaydırır.',
   mgain:'Seçili parçaların seviyesi.', mfin:'Seçili parçaların başında yumuşak giriş.', mfout:'Seçili parçaların sonunda yumuşak çıkış.',
   msent:'Sesi sessizliklerin ortasından cümlelere böler; ses silinmez.', mfx:'Ses izinin efektleri (Zincir, EQ, Dinamik, Sert S, LUFS): canlı, kalıcı değil; açıp kapatın.',
@@ -4139,7 +4147,7 @@ function mtOpen(){
   mtSet(r.mt); mtRenderTools();
   requestAnimationFrame(()=>{ mtResize(); mtFit(); });
   if(!r.mt.stale && !(S.settings.tips||{}).mt){ S.settings.tips = Object.assign({}, S.settings.tips, {mt:1}); AX.setSettings(JSON.stringify({tips:S.settings.tips}));
-    setTimeout(()=>toast('Parçaya dokunun, sürükleyerek taşıyın, kenarından kırpın. Uzun basınca çoklu seçim.', 4200), 400); }
+    setTimeout(()=>toast(MOUSE ? 'Parçaya tıklayın, sürükleyerek taşıyın, kenarından kırpın. Shift ile çoklu seçim.' : 'Dokunun: seçer · kaydırın: görünüm kayar · basılı tutup sürükleyin: taşır. Çoklu seç araçlarda.', 4200), 400); }
 }
 function mtBack(){
   if(S.busy){ toast('İşlem bitince çıkabilirsiniz', 2600); return; }
@@ -4210,6 +4218,11 @@ function mtMove(tr, ids, delta){
   }
   if(r) mtUi();
   return r;
+}
+function mtMulti(on){
+  M.multi = on==null ? !M.multi : !!on;
+  const b = $('mtRow').querySelector('[data-tool=mmulti]'); if(b) b.setAttribute('aria-pressed', M.multi);
+  toast(M.multi ? 'Çoklu seç: açık · dokunduğunuz parçalar seçime eklenir' : 'Çoklu seç: kapalı', 1800); mtCap();
 }
 function mtRipple(on){
   M.ripple = on==null ? !M.ripple : !!on;
@@ -4524,14 +4537,18 @@ document.querySelectorAll('#montage .mthd').forEach(h=>{
     if(mtTrackSet(tr, {[k]:on})) toast(MT_TRK[tr].n+' izi · '+({lock:on ? 'kilitlendi' : 'kilit açıldı', mute:on ? 'sessiz' : 'sesi açıldı', solo:on ? 'tek dinleniyor' : 'tek dinleme kapandı'})[k], 1600); });
 });
 
-// ---- dokunma: dokun = parça seç + imleç; uzun bas / Shift / Ctrl = çoklu seçime ekle-çıkar; seçili parçadan sürükle =
-//      seçilenlerin hepsini taşı; kenardan sürükle = kırp/uzat; boşlukta sürükle = zaman seçimi; iki parmak = yakınlaştır.
-//      Bırakınca tek mtOp. ----
+// ---- dokunma (0.11.3, CapCut gibi). Parmak/kalem: kısa dokun = parça seç + imleç (10 px titreme payı, parça kıpırdamaz);
+//      parçada kaydır = görünüm kayar (parça taşınmaz); basılı tut (380 ms) = parça kalkar (titreşim, gölge), sonra
+//      sürükle = seçilenlerin hepsini taşı; SEÇİLİ parçanın kenarı = hemen kırp/uzat; boşlukta sürükle = zaman seçimi;
+//      iki parmak = yakınlaştır. Çoklu seçim: araçlardaki "Çoklu seç" (açıkken dokunuş ekler/çıkarır) ya da Shift/Ctrl.
+//      Fare: tıkla = seç, hemen sürükle = taşı, kenardan = kırp (eskisi gibi). Bırakınca tek mtOp. ----
+const MT_SLOP = 10, MT_LIFT_MS = 380;
 (function(){
   const pts = new Map(); let pinch = null;
-  function hitAt(tr, x){
+  function hitAt(tr, x, edges){
     let best = null;
     for(const c of mtClips(tr)){
+      if(edges && !edges.has(c.id)) continue;
       const xa = mtX(c.pos), xb = mtX(mtEnd(c)), ez = Math.min(MT_EDGE_PX, (xb - xa)/3);
       const out = 8, freeL = !mtAt(tr, c.pos - 1), freeR = !mtAt(tr, mtEnd(c)), dl = x - xa, dr = xb - x;
       if(dl <= ez && dl >= (freeL ? -out : 0) && (!best || Math.abs(dl) < best.d)) best = {c, edge:'l', d:Math.abs(dl)};
@@ -4541,32 +4558,45 @@ document.querySelectorAll('#montage .mthd').forEach(h=>{
     const c = mtAt(tr, M.start + x*M.spp); return c ? {c, edge:null} : null;
   }
   const toggleSel = (tr, id)=>{ if(M.track!==tr) mtSelectTrack(tr); const i = M.ids.indexOf(id); if(i >= 0) M.ids.splice(i, 1); else M.ids.push(id); M.tsel = null; mtUi(); };
+  /** Basılı tutma doldu: parça kalkar. Seçili değilse seçilir (Çoklu seç açıksa seçime eklenir); grup = seçilenler. */
+  function lift(D){
+    const tr = D.track, id = D.hit.c.id;
+    if(M.track!==tr) mtSelectTrack(tr);
+    if(!M.ids.includes(id)) M.ids = M.multi ? M.ids.concat(id) : [id];
+    M.tsel = null; D.lift = true; D.group = M.ids.slice(); D.x0 = D.xl; vib(); mtUi();
+  }
   for(const tr of ['voice','music']){
     const lane = $(MT_TRK[tr].lane), lx = e=>e.clientX - lane.getBoundingClientRect().left;
     lane.addEventListener('pointerdown', e=>{
       if(e.target.closest && e.target.closest('button')) return;
       pts.set(e.pointerId, e.clientX);
-      if(pts.size===2){ if(M.drag){ clearTimeout(M.drag.lp); M.drag.cancel = true; M.drag.prev = null; M.drag.snapAt = null; }
+      if(pts.size===2){ if(M.drag){ clearTimeout(M.drag.lp); M.drag.cancel = true; M.drag.prev = null; M.drag.snapAt = null; M.drag.lift = false; }
         const [a, b] = [...pts.values()]; pinch = {d0:Math.max(20, Math.abs(a - b)), spp0:M.spp, c:(a + b)/2 - lane.getBoundingClientRect().left}; mtDraw(); return; }
       if(M.drag && !M.drag.cancel) return;
       try{ lane.setPointerCapture(e.pointerId); }catch(_){}
       if(M.track!==tr) mtSelectTrack(tr);
-      const x = lx(e), add = e.shiftKey || e.ctrlKey || e.metaKey;
-      const D = M.drag = {pid:e.pointerId, track:tr, x0:x, t0:mtTOf(x), hit:hitAt(tr, x), moved:false, add, mode:null};
-      if(D.hit && !D.hit.edge && !add) D.lp = setTimeout(()=>{ if(M.drag===D && !D.moved && !D.cancel){ D.long = true; vib(); toggleSel(tr, D.hit.c.id); toast(M.ids.length+' parça seçili · seçili parçadan sürükleyince hepsi birlikte taşınır', 2400); } }, 450);
+      const x = lx(e), touch = e.pointerType!=='mouse', add = e.shiftKey || e.ctrlKey || e.metaKey || M.multi;
+      // parmakla yalnız SEÇİLİ parçanın kenarları tutma yeridir; seçilmemiş parçanın kenarı gövde gibi davranır
+      const hit = touch ? hitAt(tr, x, new Set(M.ids)) : hitAt(tr, x);
+      const D = M.drag = {pid:e.pointerId, track:tr, touch, x0:x, xl:x, y0:e.clientY, s0:M.start, t0:mtTOf(x), hit, moved:false, add, mode:null};
+      if(touch && hit && !hit.edge) D.lp = setTimeout(()=>{ if(M.drag===D && !D.moved && !D.cancel) lift(D); }, MT_LIFT_MS);
     });
     lane.addEventListener('pointermove', e=>{
       if(pts.has(e.pointerId)) pts.set(e.pointerId, e.clientX);
       if(pinch && pts.size >= 2){ const [a, b] = [...pts.values()], f = pinch.d0/Math.max(20, Math.abs(a - b)), t = M.start + pinch.c*M.spp;
         M.spp = clamp(pinch.spp0*f, mtMinSpp(), mtMaxSpp()); M.start = t - pinch.c*M.spp; mtClampView(); mtDraw(); return; }
-      const D = M.drag; if(!D || D.pid!==e.pointerId || D.cancel || D.long) return;
+      const D = M.drag; if(!D || D.pid!==e.pointerId || D.cancel) return;
       const x = lx(e), dx = x - D.x0;
-      if(!D.moved){ if(Math.abs(dx) < 6) return; D.moved = true; clearTimeout(D.lp);
-        D.mode = !D.hit ? 'sel' : D.hit.edge ? 'trim' : 'move';
-        if(D.mode!=='sel' && mtT(tr).lock){ D.cancel = true; toast(MT_TRK[tr].n+' izi kilitli · başlıktaki kilidi açın', 2600); return; }
+      if(!D.moved){
+        if(D.touch && !D.lift){ D.xl = x; if(Math.hypot(dx, e.clientY - D.y0) < MT_SLOP) return; }   // titreme payı: kıpırdamaz
+        else if(Math.abs(dx) < (D.lift ? 4 : 6)) return;
+        D.moved = true; clearTimeout(D.lp);
+        D.mode = !D.hit ? 'sel' : D.hit.edge ? 'trim' : D.touch && !D.lift ? 'pan' : 'move';
+        if(D.mode!=='sel' && D.mode!=='pan' && mtT(tr).lock){ D.cancel = true; D.lift = false; toast(MT_TRK[tr].n+' izi kilitli · başlıktaki kilidi açın', 2600); mtDraw(); return; }
         if(D.mode==='move'){ if(!M.ids.includes(D.hit.c.id)) M.ids = [D.hit.c.id]; D.group = M.ids.slice(); M.tsel = null; }
         if(D.mode==='trim'){ M.ids = [D.hit.c.id]; M.tsel = null; }
-        mtUi(); }
+        if(D.mode!=='pan') mtUi(); }
+      if(D.mode==='pan'){ M.start = D.s0 - dx*M.spp; mtClampView(); mtDraw(); return; }
       if(D.mode==='sel'){ const t = Math.min(mtTOf(x), Math.max(mtLen(), M.cursor)); M.tsel = {track:tr, a:Math.min(D.t0, t), b:Math.max(D.t0, t)}; M.ids = []; mtCap(); mtButtons(); mtDraw(); return; }
       const c = mtById(tr, D.hit.c.id); if(!c){ D.cancel = true; return; }
       const dt = dx*M.spp;
@@ -4591,11 +4621,11 @@ document.querySelectorAll('#montage .mthd').forEach(h=>{
       pts.delete(e.pointerId); if(pts.size < 2) pinch = null;
       const D = M.drag; if(!D || D.pid!==e.pointerId) return;
       clearTimeout(D.lp); M.drag = null;
-      if(D.cancel || D.long){ mtDraw(); return; }
+      if(D.cancel || D.mode==='pan'){ mtDraw(); return; }
       if(!D.moved){
-        if(e.type==='pointercancel'){ mtDraw(); return; }
+        if(e.type==='pointercancel' || D.lift){ mtDraw(); return; }   // kalkıp kıpırdamadan bırakıldı: seçili kalır, taşınmaz
         if(D.hit && D.add){ toggleSel(tr, D.hit.c.id); return; }
-        M.cursor = D.t0; M.tsel = null; M.ids = D.hit ? [D.hit.c.id] : [];
+        M.cursor = D.t0; M.tsel = null; M.ids = D.hit ? [D.hit.c.id] : (M.multi ? M.ids : []);
         if(M.playing) mtPlayRange(D.t0, 0);
         mtUi(); return;
       }
