@@ -202,6 +202,8 @@ input,select,textarea{font:inherit;color:var(--text);caret-color:var(--wave)}
   max-height:78%;display:flex;flex-direction:column;transform:translateY(105%);transition:transform .22s cubic-bezier(.2,.8,.2,1);padding-bottom:env(safe-area-inset-bottom)}
 .sheet.on{transform:none}
 .sheet.compact{max-height:56%}
+/* 0.10.3: alttan açılan sayfa bildirim şeridine yer bırakır (--shCap: sheetCap) */
+.sheet{max-height:min(78%, var(--shCap, 100%))}.sheet.compact{max-height:min(56%, var(--shCap, 100%))}
 .sheet.on ~ .toast{bottom:auto;top:calc(64px + env(safe-area-inset-top))}
 @media (orientation:landscape){ .sheet{left:auto;right:0;top:0;bottom:0;width:min(420px,64vw);max-height:none;border-radius:18px 0 0 18px;border-top:0;border-left:1px solid var(--line2);transform:translateX(105%);padding-top:env(safe-area-inset-top)} .sheet.on{transform:none} .sheet.compact{max-height:none} .sheet .grab{display:none} }
 .sh-h{display:flex;align-items:center;gap:8px;padding:14px 10px 6px 18px}
@@ -288,6 +290,9 @@ select.field{height:38px;width:auto;max-width:56%;padding:0 8px}
 .intro .dots i{width:7px;height:7px;border-radius:50%;background:var(--line2)}.intro .dots i.on{background:var(--wave)}
 .toast{position:fixed;left:50%;bottom:calc(150px + env(safe-area-inset-bottom));transform:translateX(-50%) translateY(20px);z-index:70;background:#e9ebf1;color:#111;padding:11px 16px;border-radius:12px;font-size:13.5px;max-width:calc(100% - 40px);opacity:0;transition:all .2s;pointer-events:none;text-align:center;line-height:1.4;box-shadow:0 10px 30px rgba(0,0,0,.4)}
 .toast.on{opacity:1;transform:translateX(-50%)}
+/* 0.10.3: ince şerit; dalga / ses izi alanının üstünde, araç satırını, sayfayı ve yazıları kapatmaz (yer: toastZone) */
+.toast.slim{transform:none!important;bottom:auto!important;padding:6px 12px;font-size:12.5px;line-height:1.35;border-radius:9px;transition:opacity .18s;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;line-clamp:3;overflow:hidden;box-shadow:0 6px 18px rgba(0,0,0,.45)}
+.toast.slim.on{transform:none}
 .busy{position:fixed;inset:0;z-index:65;background:rgba(8,9,12,.7);display:grid;place-items:center}
 .busy .box{width:min(320px,calc(100% - 48px));background:var(--panel);border:1px solid var(--line2);border-radius:18px;padding:20px}
 .busy .lb{font-weight:600;margin-bottom:12px}
@@ -741,6 +746,8 @@ input[type=range]::-webkit-slider-thumb{width:24px;height:24px;margin-top:-10px}
 .mtcap b{color:var(--text);font-weight:600}
 .mtcap span{overflow:hidden;text-overflow:ellipsis;min-width:0}
 .tool.mus .ic{color:#a796e6}
+.tool.tog[aria-pressed="true"]{background:rgba(42,212,200,.16);box-shadow:inset 0 0 0 1.5px var(--wave)}
+.tool.tog[aria-pressed="true"] .ic{color:var(--wave)}
 .mttrans{grid-area:trans}
 #mtRow{grid-template-rows:none;grid-auto-rows:56px}
 .mtwarn{display:flex;gap:8px;align-items:flex-start;margin:4px 0 10px;padding:8px 10px;border-radius:10px;background:rgba(255,196,77,.08);border:1px solid rgba(255,196,77,.35);font-size:12.5px;line-height:1.4;color:var(--text)}
@@ -862,6 +869,7 @@ input[type=range]::-webkit-slider-thumb{width:24px;height:24px;margin-top:-10px}
     <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></symbol>
     <symbol id="i-nl" viewBox="0 0 24 24"><path d="M20 12H6"/><path d="m10 7-5 5 5 5"/><path d="M3 5v14" opacity=".5"/></symbol>
     <symbol id="i-nr" viewBox="0 0 24 24"><path d="M4 12h14"/><path d="m14 7 5 5-5 5"/><path d="M21 5v14" opacity=".5"/></symbol>
+    <symbol id="i-ripple" viewBox="0 0 24 24"><path d="M2.5 12h7"/><path d="m6.5 8.5 3.5 3.5-3.5 3.5"/><rect x="12.5" y="7.5" width="4" height="9" rx="1"/><rect x="18.5" y="7.5" width="3.5" height="9" rx="1" opacity=".6"/></symbol>
     <symbol id="i-sent" viewBox="0 0 24 24"><path d="M3 12h3l1-4 1.5 8 1.5-6 1 2"/><path d="M12.5 4v16" stroke-dasharray="2 2.2"/><path d="M14 12h1l1.5-5 1.5 9 1.5-6H22"/></symbol>
     <symbol id="i-duck" viewBox="0 0 24 24"><path d="M3 6h5l3 7h4l3-7h3"/><path d="M3 19h18" opacity=".45"/></symbol>
     <symbol id="i-fx" viewBox="0 0 24 24"><path d="M4 18V9a3 3 0 0 1 3-3h2"/><path d="M3 11h5"/><path d="m12 9 7 9M19 9l-7 9"/></symbol>
@@ -1095,7 +1103,37 @@ function fmtBytes(b){ if(b<1024*1024) return Math.max(1,Math.round(b/1024))+' KB
 function fmtDate(ms){ const d = new Date(ms); const p = n=>(n<10?'0':'')+n; return p(d.getDate())+'.'+p(d.getMonth()+1)+'.'+d.getFullYear()+' '+p(d.getHours())+':'+p(d.getMinutes()); }
 function dbs(v, d){ if(v==null||v<-200) return '−∞'; return (v>0?'+':'')+v.toFixed(d==null?1:d).replace('.',',').replace('-','−'); }
 let toastT=0;
-function toast(msg, ms){ const t=$('toast'); t.classList.toggle('top', $('sheet').classList.contains('on')); t.textContent=msg; t.classList.add('on'); clearTimeout(toastT); toastT=setTimeout(()=>t.classList.remove('on'), ms||2600); }
+/** 0.10.3: bildirim en çok 2,5 sn kalır. */
+const TOAST_MAX = 2500;
+/** Bildirim şeridinin yeri: ana sayfada dalga, Montaj'da ses izi alanı (parça adı satırının altı); açık sayfanın
+ *  (alttan ya da yandan) dışında kalan kısmı. Araç satırı, sayfa içeriği ve yazılarla çakışmaz. Yoksa null (eski yer). */
+function toastZone(){
+  const scr = S.screen, an = scr==='montage' ? $('mtLaneV') : scr==='editor' ? $('wave') : null;
+  if(!an || !$('recov').classList.contains('hide') || !$(scr) || $(scr).classList.contains('hide')) return null;
+  const a = an.getBoundingClientRect(); if(a.width < 120 || a.height < 24) return null;
+  const hd = document.querySelector('#'+scr+' .top'), hb = hd ? hd.getBoundingClientRect().bottom : 0;
+  let x0 = a.left, x1 = a.right, y0 = a.top + (scr==='montage' ? 20 : 6), y1 = a.bottom - 4;
+  const sh = $('sheet');
+  if(sh.classList.contains('on')){
+    // transform'suz yerleşim (açılma / kapanma kayması sırasında da doğru)
+    const sl = sh.offsetLeft, st = sh.offsetTop;
+    if(sl > 1) x1 = Math.min(x1, sl); else y1 = Math.min(y1, st);
+  }
+  if(x1 - x0 < 120) return null;
+  return {x0, x1, y0, y1, hb};
+}
+function toast(msg, ms){
+  const t = $('toast'); t.textContent = msg;
+  const z = toastZone();
+  t.classList.toggle('slim', !!z); if(z) t.classList.remove('top');
+  if(z){
+    t.style.maxWidth = Math.round(Math.min(z.x1 - z.x0 - 16, 560))+'px'; t.style.left = '0px'; t.style.top = '-200px';
+    const r = t.getBoundingClientRect(); let top = z.y0;
+    if(top + r.height > z.y1) top = Math.max(z.hb + 4, z.y1 - r.height - 4);
+    t.style.left = Math.round((z.x0 + z.x1)/2 - r.width/2)+'px'; t.style.top = Math.round(top)+'px';
+  } else { t.style.left = t.style.top = t.style.maxWidth = ''; t.classList.toggle('top', $('sheet').classList.contains('on')); }
+  t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(()=>t.classList.remove('on'), Math.min(ms||TOAST_MAX, TOAST_MAX));
+}
 function vib(){ try{ navigator.vibrate && navigator.vibrate(12); }catch(e){} }
 
 // =====================================================================================
@@ -2498,12 +2536,32 @@ function sheetScript(){
 // sheets & dialogs
 // =====================================================================================
 let sheetClose = null;
+/** 0.10.3: telefonda dikeyde alttan açılan sayfa, dalganın / ses izinin üst kısmını açık bırakır: bildirim şeridi oraya
+ *  sığar, sayfa içeriğini ve yazıları kapatmaz. Yandan açılan sayfada (yatay, geniş ekran) sınır yok. */
+function sheetCap(){
+  const sh = $('sheet'), scr = S.screen, an = scr==='montage' ? $('mtLaneV') : scr==='editor' ? $('wave') : null;
+  sh.style.removeProperty('--shCap');
+  if(!an || !$(scr) || $(scr).classList.contains('hide') || !$('recov').classList.contains('hide')) return;
+  if(sh.offsetLeft > 1 || innerWidth > innerHeight) return;
+  const top = an.getBoundingClientRect().top + (scr==='montage' ? 20 : 6) + 56;
+  sh.style.setProperty('--shCap', Math.round(Math.max(innerHeight*0.5, innerHeight - top))+'px');
+}
+addEventListener('resize', ()=>{ if($('sheet').classList.contains('on')) sheetCap(); });
 function openSheet(title, html, onClose, light){
   $('shTitle').textContent = title; $('shBody').innerHTML = html;
   $('sheet').classList.toggle('compact', !!light); $('shBody').scrollTop = 0;
   document.body.classList.toggle('recsheet', !$('recov').classList.contains('hide'));
+  sheetCap();
   $('sheet').classList.add('on'); $('scrim').classList.add('on'); $('scrim').classList.toggle('light', !!light);
   sheetClose = onClose||null;
+}
+/** 0.10.3: sayfa içeriğini el görünür olacak şekilde yumuşakça kaydırır (dışa aktarma bitince "Cihaza kaydet / Paylaş"). */
+function sheetReveal(el){
+  const b = $('shBody'); if(!el || !b || !b.contains(el)) return;
+  requestAnimationFrame(()=>{ const br = b.getBoundingClientRect(), r = el.getBoundingClientRect();
+    const d = r.bottom - br.bottom + 12, up = r.top - br.top - 8;
+    const to = d > 0 ? b.scrollTop + Math.min(d, up) : up < 0 ? b.scrollTop + up : null;
+    if(to!=null) b.scrollTo({top:Math.max(0, to), behavior:'smooth'}); });
 }
 function closeSheet(){
   if(!$('sheet').classList.contains('on')) return false;
@@ -3601,6 +3659,7 @@ function sheetExport(){
         <div class="btns"><button class="btn" id="xSave">${ic('save')}Cihaza kaydet</button><button class="btn pri" id="xShare">${ic('share')}Paylaş</button></div>`;
       $('xSave').onclick = ()=>AX.saveExport();
       $('xShare').onclick = ()=>AX.shareExport();
+      sheetReveal($('xRes'));
     });
   };
 }
@@ -3705,7 +3764,7 @@ const MT_SNAP_PX = 10, MT_EDGE_PX = 12, MT_EDGE = 16;
 const MT_TRK = {voice:{n:'Ses', el:'mtkV', lane:'mtLaneV', info:'mtInfoV', col:'#2fe0c0', colSel:'#bff7ec', box:'rgba(47,224,192,0.10)', boxSel:'rgba(47,224,192,0.22)', edge:'rgba(47,224,192,0.5)', edgeSel:'#d9fff7'},
                 music:{n:'Müzik', el:'mtkM', lane:'mtLaneM', info:'mtInfoM', col:'#a796e6', colSel:'#d0c4ff', box:'rgba(143,127,208,0.13)', boxSel:'rgba(167,150,230,0.26)', edge:'rgba(167,150,230,0.55)', edgeSel:'#e2daff'}};
 const MT_DUCK = {on:true, amountDb:-10, thrDb:-40, atk:80, rel:600, look:120};
-const M = {mt:null, track:'voice', ids:[], tsel:null, cursor:0, start:0, spp:100, playing:false, ppos:-1, rev:0, W:300, drag:null, warn:{}};
+const M = {mt:null, track:'voice', ids:[], tsel:null, cursor:0, start:0, spp:100, playing:false, ppos:-1, rev:0, W:300, drag:null, warn:{}, ripple:false};   // ripple: "Sonrakileri de kaydır" (yalnız bu oturum)
 const MtApi = {
   open(){ try{ return J(AX.mtOpen()); }catch(e){ return null; } },
   state(){ try{ return AX.mtState ? J(AX.mtState()) : null; }catch(e){ return null; } },
@@ -3759,9 +3818,15 @@ function mtLimits(tr, c, kind){
   if(kind==='l') return [Math.max(lo, loop ? -Infinity : c.pos - c.srcStart), mtEnd(c) - m];
   return [c.pos + m, Math.min(hi, loop ? Infinity : c.pos + ((c.srcLen||Infinity) - c.srcStart))];
 }
+/** "Sonrakileri de kaydır" açıksa taşınan grup: seçili parçalar + ilk seçiliden sonraki tüm parçalar (motorla aynı). */
+function mtMoveSet(tr, ids, ripple){
+  const cs = mtClips(tr), set = new Set(ids);
+  if(ripple){ const f = cs.findIndex(c=>set.has(c.id)); if(f >= 0) cs.forEach((c, i)=>{ if(i > f) set.add(c.id); }); }
+  return set;
+}
 /** Grup taşıma: seçili parçalar birlikte; seçilmemiş komşuya çarpınca grup durur, 0'ın solu yok → [en küçük, en büyük] kayma. */
-function mtGroupLim(tr, ids){
-  const cs = mtClips(tr), set = new Set(ids); let lo = -Infinity, hi = Infinity;
+function mtGroupLim(tr, ids, ripple){
+  const cs = mtClips(tr), set = mtMoveSet(tr, ids, ripple); let lo = -Infinity, hi = Infinity;
   cs.forEach((c, i)=>{ if(!set.has(c.id)) return;
     let p = i - 1; while(p >= 0 && set.has(cs[p].id)) p--;
     let n = i + 1; while(n < cs.length && set.has(cs[n].id)) n++;
@@ -3943,6 +4008,7 @@ const MT_TOOLS = [
   {id:'mnr10', l:'10 ms ▶', i:'nr', need:'clips', fn:()=>mtNudge(10)},
   {id:'mnl100', l:'◀ 100 ms', i:'nl', need:'clips', fn:()=>mtNudge(-100)},
   {id:'mnr100', l:'100 ms ▶', i:'nr', need:'clips', fn:()=>mtNudge(100)},
+  {id:'mrip', l:'Sonrakileri de kaydır', i:'ripple', need:'', tog:'ripple', fn:()=>mtRipple()},
   {id:'mgain', l:'Seviye', i:'gain', need:'tgt', fn:()=>mtSheetGain()},
   {id:'mfin', l:'Yumuşak giriş', i:'fin', need:'tgt', fn:()=>mtSheetFade('in')},
   {id:'mfout', l:'Yumuşak çıkış', i:'fout', need:'tgt', fn:()=>mtSheetFade('out')},
@@ -3960,7 +4026,7 @@ const MT_TOOL_END = [{id:'mmaster', l:'Son ses', i:'lufs', need:'', acc:1, fn:()
 const MT_HELP = {
   msplit:'Seçili parçayı (yoksa imleçtekini) imleçte ikiye böler; ses değişmez.', mdel:'Seçili parçaları (ya da zaman seçimini) siler; boşluk kalır.',
   mcopy:'Seçili parçaları (ya da zaman seçimini) bu izin panosuna kopyalar.', mpaste:'Panoyu imlece yapıştırır; komşuya çarparsa kısaltılır.',
-  mnl10:'Seçili parçaları 10 ms sola kaydırır.', mnr10:'Seçili parçaları 10 ms sağa kaydırır.', mnl100:'Seçili parçaları 100 ms sola kaydırır.', mnr100:'Seçili parçaları 100 ms sağa kaydırır.',
+  mrip:'Açıkken taşınan parçadan sonraki tüm parçalar da aynı miktarda kayar (bu oturum için).', mnl10:'Seçili parçaları 10 ms sola kaydırır.', mnr10:'Seçili parçaları 10 ms sağa kaydırır.', mnl100:'Seçili parçaları 100 ms sola kaydırır.', mnr100:'Seçili parçaları 100 ms sağa kaydırır.',
   mgain:'Seçili parçaların seviyesi.', mfin:'Seçili parçaların başında yumuşak giriş.', mfout:'Seçili parçaların sonunda yumuşak çıkış.',
   msent:'Sesi sessizliklerin ortasından cümlelere böler; ses silinmez.', mfx:'Ses izinin efektleri (Zincir, EQ, Dinamik, Sert S, LUFS): canlı, kalıcı değil; açıp kapatın.',
   meq:'Müzik izinin EQ’su (canlı).', madd:'İmlece yeni müzik dosyası ekler.', mduck:'Otomatik kısma: ses varken müzik kısılır.',
@@ -3969,7 +4035,7 @@ const MT_HELP = {
 const mtTools = ()=>MT_TOOLS.concat(M.track==='voice' ? MT_TOOLS_V : MT_TOOLS_M, MT_TOOL_END);
 function mtRenderTools(){
   const row = $('mtRow');
-  row.innerHTML = mtTools().map(t=>`<button class="tool ${t.acc?'acc':''} ${t.mus?'mus':''}" data-tool="${t.id}" ${t.need?`data-need="${t.need}"`:''} title="${esc(MT_HELP[t.id]||'')}">${ic(t.i)}<span>${t.l}</span>${t.prem?Premium.tag(t.prem):''}</button>`).join('');
+  row.innerHTML = mtTools().map(t=>`<button class="tool ${t.acc?'acc':''} ${t.mus?'mus':''} ${t.tog?'tog':''}" data-tool="${t.id}" ${t.need?`data-need="${t.need}"`:''} ${t.tog?`aria-pressed="${!!M[t.tog]}"`:''} title="${esc(MT_HELP[t.id]||'')}">${ic(t.i)}<span>${t.l}</span>${t.prem?Premium.tag(t.prem):''}</button>`).join('');
   row.scrollLeft = 0; toolFit(row);
   row.querySelectorAll('.tool').forEach(b=>{
     let lp = 0, long = false;
@@ -4024,7 +4090,7 @@ function mtDo(o, msg){
   if(!live) mtStop();   // motor diğer her değişiklikte çalmayı durdurur (play end olayı göndermez)
   const r = MtApi.op(o);
   if(Premium.reply(r)){ mtDraw(); return null; }
-  if(!r || r.ok===false){ toast(r && r.locked ? MT_TRK[r.locked].n+' izi kilitli · başlıktaki kilidi açın' : (r && r.error) || 'Yapılamadı', 3200); mtDraw(); return null; }
+  if(!r || r.ok===false){ toast(r && r.locked ? (o.op==='move' ? 'Taşınamadı: ' : '')+MT_TRK[r.locked].n+' izi kilitli · başlıktaki kilidi açın' : (r && r.error) || 'Yapılamadı', 2500); mtDraw(); return null; }
   if(r.mt) mtSet(r.mt);
   if(msg) toast(msg);
   if(!live) vib(); mtDraw(true);
@@ -4060,10 +4126,25 @@ function mtPaste(){
 function mtNudge(ms){
   const cs = mtSelClips(); if(!cs.length){ toast('Önce parçaları seçin'); return; }
   if(mtLocked()) return;
-  const want = Math.round(ms*S.sr/1000), [lo, hi] = mtGroupLim(M.track, M.ids), d = clamp(want, lo, hi);
-  if(d===0){ toast(want < 0 && cs.some(c=>c.pos===0) ? 'Başa dayandı' : 'Komşu parçaya dayandı', 1600); return; }
-  const r = mtDo({op:'move', track:M.track, clips:M.ids.slice(), delta:d});
-  if(r){ const dd = r.delta!=null ? r.delta : d; toast((dd > 0 ? '+' : '−')+num(Math.abs(dd)*1000/S.sr, 0)+' ms'+(dd!==want ? ' · komşuya dayandı' : ''), 1200); mtUi(); }
+  // motor sınırlar ve kısa nedeni söyler (reason); istenen değer olduğu gibi gönderilir
+  const want = Math.round(ms*S.sr/1000), r = mtMove(M.track, M.ids.slice(), want);
+  if(r && !r.reason){ const dd = r.delta!=null ? r.delta : want; toast((dd > 0 ? '+' : '−')+num(Math.abs(dd)*1000/S.sr, 0)+' ms'+(M.ripple ? ' · sonrakiler de kaydı' : ''), 1200); }
+}
+/** Tek taşıma işlemi (sürükleme ve ±10/100 ms): "Sonrakileri de kaydır" açıksa ripple; kısılırsa / taşınamazsa kısa neden. */
+function mtMove(tr, ids, delta){
+  const o = {op:'move', track:tr, clips:ids, delta}; if(M.ripple) o.ripple = true;
+  const r = mtDo(o);
+  if(r && r.reason){
+    const dd = r.delta || 0, hint = !M.ripple && r.reason==='Sağdaki parçaya değiyor' ? ' · “Sonrakileri de kaydır”ı açabilirsiniz' : '';
+    toast((dd ? (dd > 0 ? '+' : '−')+num(Math.abs(dd)*1000/S.sr, 0)+' ms · ' : 'Taşınamadı: ')+r.reason+hint, 2500);
+  }
+  if(r) mtUi();
+  return r;
+}
+function mtRipple(on){
+  M.ripple = on==null ? !M.ripple : !!on;
+  const b = $('mtRow').querySelector('[data-tool=mrip]'); if(b) b.setAttribute('aria-pressed', M.ripple);
+  toast(M.ripple ? 'Sonrakileri de kaydır: açık · taşınan parçadan sonrakiler de kayar' : 'Sonrakileri de kaydır: kapalı', 1800);
 }
 // sürgüler: sürerken yalnız etiket; bırakınca (ya da 600 ms durunca) tek mtOp
 let mtPend = null, mtPendT = 0;
@@ -4420,10 +4501,11 @@ document.querySelectorAll('#montage .mthd').forEach(h=>{
       const c = mtById(tr, D.hit.c.id); if(!c){ D.cancel = true; return; }
       const dt = dx*M.spp;
       if(D.mode==='move'){
-        const grp = D.group.map(id=>mtById(tr, id)).filter(Boolean);
-        const sn = mtSnap(grp.flatMap(k=>[k.pos + dt, mtEnd(k) + dt]), mtSnapCands(new Set(D.group))), [lo, hi] = mtGroupLim(tr, D.group);
+        const grp = D.group.map(id=>mtById(tr, id)).filter(Boolean), mv = mtMoveSet(tr, D.group, M.ripple);
+        const sn = mtSnap(grp.flatMap(k=>[k.pos + dt, mtEnd(k) + dt]), mtSnapCands(mv)), [lo, hi] = mtGroupLim(tr, D.group, M.ripple);
         const want = Math.round(dt + sn.d), q = clamp(want, lo, hi);
-        D.snapAt = sn.at!=null && q===want ? sn.at : null; D.delta = q; D.prev = new Map(grp.map(k=>[k.id, {pos:k.pos + q, len:k.len, shift:0}]));
+        D.snapAt = sn.at!=null && q===want ? sn.at : null; D.delta = q; D.want = want;
+        D.prev = new Map(mtClips(tr).filter(k=>mv.has(k.id)).map(k=>[k.id, {pos:k.pos + q, len:k.len, shift:0}]));
       } else if(D.hit.edge==='l'){
         let to = c.pos + dt; const sn = mtSnap([to], mtSnapCands(new Set([c.id]))); to += sn.d;
         const [lo, hi] = mtLimits(tr, c, 'l'), q = clamp(Math.round(to), lo, hi);
@@ -4449,7 +4531,7 @@ document.querySelectorAll('#montage .mthd').forEach(h=>{
       }
       if(D.mode==='sel'){ if(M.tsel && M.tsel.b - M.tsel.a < 2) M.tsel = null; if(M.tsel) M.cursor = M.tsel.a; mtUi(); return; }
       const c = mtById(tr, D.hit.c.id); if(!c || e.type==='pointercancel' || !D.prev){ mtDraw(); return; }
-      if(D.mode==='move'){ if(D.delta) mtDo({op:'move', track:tr, clips:D.group, delta:D.delta}); }
+      if(D.mode==='move'){ if(D.want) mtMove(tr, D.group, D.want); }
       else if(D.hit.edge==='l'){ if(D.to !== c.pos) mtDo({op:'trim', track:tr, clip:c.id, edge:'l', to:D.to}); }
       else if(D.to !== mtEnd(c)) mtDo({op:'trim', track:tr, clip:c.id, edge:'r', to:D.to});
       mtDraw(true);
@@ -4512,7 +4594,7 @@ function mtSheetExport(){
       const r = ev.result || {};
       $('mxRes').innerHTML = `<div class="hint" style="margin-top:16px"><b style="color:var(--text)">${esc(r.name||name)}</b>${r.bytes ? ' · '+fmtBytes(r.bytes) : ''} hazır.</div>
         <div class="btns"><button class="btn" id="mxSave">${ic('save')}Cihaza kaydet</button><button class="btn pri" id="mxShare">${ic('share')}Paylaş</button></div>`;
-      $('mxSave').onclick = ()=>AX.saveExport(); $('mxShare').onclick = ()=>AX.shareExport();
+      $('mxSave').onclick = ()=>AX.saveExport(); $('mxShare').onclick = ()=>AX.shareExport(); sheetReveal($('mxRes'));
     });
   };
 }
