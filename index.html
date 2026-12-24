@@ -397,6 +397,62 @@ body.recsheet .scrim{z-index:58} body.recsheet .sheet{z-index:59}
   #recov.script .rv-gain{margin-right:196px}
   #recov.script .rv-ghint{display:none}
 }
+/* 0.11.0 kulaklıktan dinleme: üst çubukta düğme; kulaklıkla kayıtta dalga yerine sade durum + iki sürgü */
+#recov .rv-mon{height:48px;margin:-2px 0;min-width:48px;border-radius:24px;padding:0 11px;font-size:12.5px;gap:5px;white-space:nowrap;flex:none}
+#recov .rv-mon .ic{width:17px;height:17px}
+#recov .rv-mon.on{background:rgba(47,224,192,.14);border-color:var(--wave);color:var(--wave)}
+#recov .rv-mon.warn{border-color:var(--amber);color:var(--amber);background:rgba(255,196,77,.1)}
+.rv-monp{display:none;flex-direction:column;gap:2px;margin:0 14px;flex:none}
+#recov.mon .rv-monp{display:flex}
+#recov.mon .rv-wave{display:none}
+.rv-mchip{align-self:center;display:inline-flex;align-items:center;gap:7px;min-height:44px;max-width:100%;padding:0 14px;border-radius:22px;background:rgba(47,224,192,.1);border:1px solid rgba(47,224,192,.45);color:var(--wave);font-size:13px}
+.rv-mchip span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.rv-mchip .ic{width:17px;height:17px;flex:none}
+.rv-mchip.warn{background:rgba(255,196,77,.1);border-color:var(--amber);color:var(--amber);white-space:normal}
+.rv-mchip.warn span{white-space:normal;text-align:left;line-height:1.3;padding:4px 0}
+.rv-mrow{display:flex;align-items:center;gap:10px}
+.rv-mrow span{color:var(--muted);font-size:12.5px;width:44px;flex:none}
+.rv-mrow input{flex:1;min-width:0}
+.rv-mrow b{min-width:64px;text-align:right;font-weight:500;color:var(--wave);font-size:14px}
+.rv-mrow.dis{opacity:.4}
+#recov.script.mon .rv-monp{flex-direction:row;flex-wrap:wrap;align-items:center;column-gap:10px}
+#recov.script.mon .rv-mchip{flex:none;min-height:40px;padding:0 10px;font-size:12px}
+#recov.script.mon .rv-mchip span{max-width:120px}
+#recov.script.mon .rv-mrow{flex:1 1 140px}
+.mon-dev{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;background:var(--raise);border:1px solid var(--line);font-size:13.5px;line-height:1.4}
+.mon-dev .ic{width:22px;height:22px;flex:none;color:var(--wave)}
+.mon-dev.no .ic{color:var(--muted)}
+.mon-dev small{display:block;color:var(--muted);font-size:12px}
+.seg button:disabled{opacity:.38}
+.mon-why{font-size:12.5px;line-height:1.45;margin:-6px 0 10px;color:var(--muted)}
+.mon-why b{color:var(--amber);font-weight:600}
+.mon-warn{font-size:12.5px;line-height:1.45;margin:0 0 10px;padding:8px 10px;border-radius:10px;background:rgba(255,196,77,.08);border:1px solid rgba(255,196,77,.35);color:#ffd88a}
+.mon-note{font-size:12.5px;line-height:1.45;margin:0 0 10px;color:var(--muted)}
+.mon-lbl{font-size:12.5px;color:var(--muted);margin:10px 0 2px}
+.mon-mus{display:flex;align-items:center;gap:8px;min-height:44px;font-size:13.5px}
+.mon-mus span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mon-mus .btn{flex:none;padding:0 14px;height:44px}
+.mon-start{display:flex;align-items:center;gap:10px}
+.mon-start .field{width:110px;flex:none}
+.mon-sl{display:flex;align-items:center;gap:10px}
+.mon-sl span{width:52px;flex:none;font-size:13px;color:var(--muted)}
+.mon-sl input{flex:1;min-width:0}
+.mon-sl b{min-width:64px;text-align:right;font-weight:500;color:var(--wave);font-size:14px}
+.mon-sl.dis{opacity:.4}
+.mon-lat{display:flex;align-items:center;gap:12px;padding:8px 0;border-top:1px solid var(--line);margin-top:8px}
+.mon-lat div{flex:1;font-size:13px;line-height:1.4}
+.mon-lat small{display:block;color:var(--muted);font-size:12px}
+.mon-lat .btn{flex:none;padding:0 14px}
+@media (max-width:430px){#recov.hasmon .rv-src{display:none}}
+@media (orientation:landscape) and (max-height:600px){
+  #recov.mon .rv-monp{flex-direction:row;align-items:center;gap:10px}
+  #recov.mon .rv-mchip{flex:0 1 auto;max-width:34%;padding:0 10px;font-size:12px}
+  #recov.mon .rv-mchip.warn{max-width:none;flex:1}
+  #recov.mon .rv-mrow{flex:1 1 0;min-width:0;gap:6px}
+  #recov.mon .rv-mrow span{width:auto}
+  #recov.mon .rv-mrow b{min-width:56px;font-size:13px}
+  #recov.mon .rv-note{display:none}
+}
 .ta{height:34vh;min-height:150px;padding:12px;font-size:15px;line-height:1.5;resize:none}
 textarea,input{user-select:text;-webkit-user-select:text}
 .sstrip{flex:none;display:flex;align-items:center;gap:8px;height:30px;margin:0 8px 6px;padding:0 10px;border-radius:9px;background:var(--panel);border:1px solid var(--line);font-size:13px;color:var(--text);min-width:0}
@@ -1023,7 +1079,7 @@ input[type=range]::-webkit-slider-thumb{width:24px;height:24px;margin-top:-10px}
 <section id="recov" class="hide">
   <div class="rv-top">
     <div class="rv-mode"><span class="recb" id="rvRec" role="status"><span class="dot" id="rvDot"></span><b id="rvRecT">REC</b></span><span id="rvMode">Kayıt</span></div>
-    <div class="rv-tr"><button class="pill rv-txt" id="rvScript"><svg class="ic" style="width:15px;height:15px"><use href="#i-text"/></svg>Metin ekle</button><div class="rv-src" id="rvSrc"></div></div>
+    <div class="rv-tr"><button class="pill rv-mon hide" id="rvMon" aria-label="Kulaklıktan dinleme: Kapalı"><svg class="ic"><use href="#i-headset"/></svg><span id="rvMonT">Kapalı</span></button><button class="pill rv-txt" id="rvScript"><svg class="ic" style="width:15px;height:15px"><use href="#i-text"/></svg>Metin ekle</button><div class="rv-src" id="rvSrc"></div></div>
   </div>
   <div class="rv-main">
     <div class="rv-left">
@@ -1038,6 +1094,11 @@ input[type=range]::-webkit-slider-thumb{width:24px;height:24px;margin-top:-10px}
         <button class="pill" id="prBig" aria-label="Yazıyı büyüt">A+</button>
       </div>
       <div class="rv-wave"><canvas id="rvCv"></canvas></div>
+      <div class="rv-monp" id="rvMonP">
+        <button class="rv-mchip" id="rvMonChip"><svg class="ic"><use href="#i-headset"/></svg><span id="rvMonChipT"></span></button>
+        <div class="rv-mrow"><span>Müzik</span><input type="range" id="rvMonM" min="-40" max="6" step="0.5" value="0" aria-label="Kulaklıkta müzik seviyesi"><b class="num" id="rvMonMV"></b></div>
+        <div class="rv-mrow" id="rvMonVRow"><span>Sesim</span><input type="range" id="rvMonV" min="-40" max="6" step="0.5" value="0" aria-label="Kulaklıkta kendi sesim seviyesi"><b class="num" id="rvMonVV"></b></div>
+      </div>
       <div class="rv-gain"><span>Gain</span><input type="range" id="rvGain" min="-12" max="30" step="0.5" value="0"><b class="num" id="rvGainV">+0,0 dB</b></div>
       <div class="rv-ghint" id="rvGHint"></div>
       <div class="rv-db num"><span><b id="rvPk">−∞</b>dB tepe</span><span>en yüksek <b id="rvMax" style="font-size:15px">−∞</b>dB</span><span>RMS <b id="rvRms" style="font-size:15px">−∞</b>dB</span></div>
@@ -2183,7 +2244,7 @@ function startRecord(mode){
 function goLive(){
   if(!rec || !rec.test) return;
   const cd = +(S.settings.countdown||0);
-  const go = ()=>{ if(!rec) return; AX.recGo(); rec.test = false; rec.m = newMeter(); $('recov').classList.remove('ready'); $('rvPauseIc').setAttribute('href','#i-pause'); if(rec.liveNote!=null) $('rvNote').textContent = rec.liveNote; };
+  const go = ()=>{ if(!rec) return; AX.recGo(); rec.test = false; rec.m = newMeter(); $('recov').classList.remove('ready'); $('rvPauseIc').setAttribute('href','#i-pause'); if(Mon.sheet) monSheet(); if(rec.liveNote!=null) $('rvNote').textContent = rec.liveNote; };
   if(cd>0) countdown(cd, go); else go();
 }
 function gainUpd(v){ $('rvGainV').textContent = (v>=0?'+':'')+v.toFixed(1).replace('.',',').replace('-','−')+' dB'; }
@@ -2217,6 +2278,7 @@ function beginRecord(mode){
   $('rvPauseIc').setAttribute('href', prep ? '#i-x' : '#i-pause');
   rec.liveNote = $('rvNote').textContent;
   if(prep){ const bd = bandRange(); const m = v=>String(v).replace('-','−'); $('rvNote').textContent = 'Metnin en yüksek sesle okunacak cümlesini okuyun ve gain’i'+(bd? ' tepeler '+m(bd[0])+' … '+m(bd[1])+' dB arasında kalacak':' istediğiniz seviyeye gelecek')+' şekilde ayarlayın; sonra kırmızı düğmeyle kayda başlayın. Ses kartında gain düğmesi varsa önce onu kullanın.'; }
+  Mon.unplugged = false; monRefresh();
   $('recov').classList.remove('hide');
   requestAnimationFrame(()=>{ sizeRecCanvas(); if(PR.active){ prMeasure(); prGo(PR.idx, false); } });
   recPoll();
@@ -2260,6 +2322,7 @@ function recPoll(){
       if(live && !PR.recording){ PR.recording = true; AX.cue(PR.idx); }
       PR.canScroll = live;
     }
+    if(st.mon && st.mon.stopped === 'unplugged' && !Mon.unplugged && !st.test) monOnEvent({state:'stopped', reason:'unplugged'});
     if(st.roomDb > -999 && !rec.roomShown){ rec.roomShown = true; $('rvNote').innerHTML = roomVerdict(st.roomDb, true); }
     // free space -> remaining recording time
     if(st.free != null && st.bytesPerSec > 0){
@@ -2347,6 +2410,7 @@ function recFinished(ev){
   AX.keys(false);
   $('recov').classList.add('hide'); $('recov').classList.remove('ready');
   const r = rec; rec = null;
+  Mon.unplugged = false; $('recov').classList.remove('mon'); if(Mon.sheet) closeSheet();
   refresh();
   if(!(ev.b > ev.a) && !ev.error){ draw(true); return; }
   if(ev.error && !(ev.b>ev.a)){ toast(ev.error, 4000); return; }
@@ -2363,6 +2427,7 @@ function recFinished(ev){
   else if(ev.error) toast('Kayıt durdu: '+ev.error, 4000);
   else if(ev.room && !ev.auto) toast(roomVerdict(ev.roomDb)+' · gürültü örneği olarak kaydedildi', 3800);
   else if(r && r.mode==='punch') toast('Düzeltme eklendi · beğenmezseniz Geri al', 3200);
+  else if(ev.sync) toast('Kulaklıkla kayıt · Müziğe oturt açılınca ses müziğe hizalı gelir');
   setTimeout(editorTip, 600);
 }
 $('tRec').onclick = ()=>startRecord('insert');
@@ -2663,6 +2728,7 @@ function onJob(ev){
   if(ev.state && ev.state.open) setState(ev.state);
   const cb = S.jobCb; S.jobCb = null;
   if(!ev.ok){
+    if(ev.op==='monPick'){ monOnPick(ev); if(cb) cb(ev); return; }
     if((ev.op==='import' || ev.op==='mtImport') && ev.cancelled) return;
     if(ev.premium){ premiumSheet(ev.premium); if(cb) cb(ev); return; }
     toast(ev.cancelled ? 'İptal edildi' : (ev.error || 'İşlem başarısız'), 3500);
@@ -2670,6 +2736,7 @@ function onJob(ev){
     return;
   }
   const r = ev.result;
+  if(ev.op==='monPick'){ monOnPick(ev); if(cb) cb(ev); return; }
   if(ev.op && ev.op.startsWith('mt')){ mtOnJob(ev); if(cb) cb(ev); return; }
   switch(ev.op){
     case 'import': { const st = J(AX.state()); if(st && st.open) enterEditor(st); toast('Dosya açıldı'); return; }
@@ -3723,13 +3790,7 @@ function openSettings(keepTab){
   $('sDev').onchange = e=>save({dev:+e.target.value});
   $('sCd').onchange = e=>save({countdown:+e.target.value});
   $('sPre').onchange = e=>save({preroll:+e.target.value});
-  $('sLat').onclick = ()=>{
-    if(S.busy) return;
-    confirmDialog('Gecikme ölçülsün mü?', 'Telefonun sesini orta seviyeye açın ve kulaklık takılıysa çıkarın. Hoparlörden 5 kısa “tık” çalınıp mikrofondan dinlenecek; sessiz bir yerde 3 saniye konuşmadan bekleyin.', 'Ölç', ()=>{
-      const go = ()=>{ const r = J(AX.latencyTest()); if(r && r.ok === false){ toast(r.error||'Ölçülemedi'); return; } $('sLat').disabled = true; $('sLat').textContent = 'Ölçülüyor…'; };
-      if(!AX.hasMic()){ S.permCb = ok=>{ if(ok) go(); else toast('Mikrofon izni gerekli'); }; AX.askMic(); } else go();
-    });
-  };
+  $('sLat').onclick = ()=>latMeasure();
   if($('sEng')) $('sEng').onchange = e=>{ save({engine:e.target.value}); loadSettings(); $('sLatInfo').textContent = latInfo(S.settings); };
   if($('sTip')) $('sTip').onclick = e=>{ const on = !e.currentTarget.classList.contains('on'); e.currentTarget.classList.toggle('on', on); save({tipHide:!on}); };
   if($('sExc')) $('sExc').onclick = e=>{ const on = !e.currentTarget.classList.contains('on'); e.currentTarget.classList.toggle('on', on); save({exclusive:on}); };
@@ -4649,7 +4710,16 @@ function latInfo(st){
   if(st.aaAvail && st.rttA != null && st.rtt != null) t += ' AAudio '+n(st.rttA)+' ms · Klasik '+n(st.rtt)+' ms.';
   return t;
 }
+// gecikme ölçümü (Ayarlar › Hizalama; kulaklık yolu ayrı: monMeasure)
+function latMeasure(){
+  if(S.busy) return;
+  confirmDialog('Gecikme ölçülsün mü?', 'Telefonun sesini orta seviyeye açın ve kulaklık takılıysa çıkarın. Hoparlörden 5 kısa “tık” çalınıp mikrofondan dinlenecek; sessiz bir yerde 3 saniye konuşmadan bekleyin.', 'Ölç', ()=>{
+    const go = ()=>{ const r = J(AX.latencyTest()); if(r && r.ok === false){ toast(r.error||'Ölçülemedi'); return; } $('sLat').disabled = true; $('sLat').textContent = 'Ölçülüyor…'; };
+    if(!AX.hasMic()){ S.permCb = ok=>{ if(ok) go(); else toast('Mikrofon izni gerekli'); }; AX.askMic(); } else go();
+  });
+}
 function onLat(d){
+  if(d.mon){ monOnLat(d); return; }   // 0.11.0 kulaklık yolu ölçümü: Ayarlar › Hizalama değerlerine dokunmaz
   const b = $('sLat'); if(b){ b.disabled = false; b.textContent = 'Ölç'; }
   if(!d.ok){ toast(d.error || 'Ölçülemedi', 5000); return; }
   const o = {[d.key||'latMs']:d.fix, ['latMeasured'+(d.sfx||'')]:d.total};
@@ -4663,6 +4733,7 @@ function onLat(d){
 window.AXev = function(type, d){
   try{
     if(type==='lat') onLat(d); else
+    if(type==='monitor') monOnEvent(d); else
     if(type==='job') onJob(d);
     else if(type==='play'){ if(d.end){ if(M.playing){ M.playing=false; mtStop(); } S.playing=false; S.ppos=-1; setPlayIcon(); abUpd(false); draw(); } }
     else if(type==='rec') recFinished(d);
@@ -4677,13 +4748,203 @@ window.AXev = function(type, d){
 window.AXback = function(){
   if(closeDialog()) return true;
   if(closeMenu()) return true;
-  if(!$('recov').classList.contains('hide')) return true;
+  if(!$('recov').classList.contains('hide')){ closeSheet(); return true; }
   if(closeSheet()) return true;
   if(S.screen==='montage'){ if(M.playing){ mtStop(); return true; } mtBack(); return true; }
   if(S.playing){ stopPlay(); return true; }
   if(S.screen==='editor'){ if(S.breath){ S.breath=null; draw(); return true; } goHome(); return true; }
   return false;
 };
+
+// =====================================================================================
+// 0.11.0 kayıtta kulaklıktan dinleme (docs/KULAKLIK-0110.md §1, köprü: docs/KOPRU-YENI.md "0.11.0").
+// Köprü çağrılarının hepsi MonApi'de (tek uyarlayıcı). Kapalıyken kayıt ekranı bugünküyle aynı; yalnız üst çubukta
+// kulaklık düğmesi. Motor desteklemiyorsa (eski motor / web'de yoksa) düğme gizli. Konumlar örnek, seviyeler dB.
+// =====================================================================================
+const MonApi = {
+  ok(){ return typeof AX.monState === 'function' && typeof AX.monSet === 'function'; },
+  state(){ if(!this.ok()) return null; const r = J(AX.monState()); return r && r.ok !== false ? r : null; },
+  set(o){ return J(AX.monSet(JSON.stringify(o))) || {ok:false, error:'Kulaklık ayarı uygulanamadı'}; },
+  pick(){ return typeof AX.monPickMusic === 'function' ? (J(AX.monPickMusic()) || {ok:true}) : {ok:false, error:'Bu sürümde yok'}; },
+  useMontage(){ return typeof AX.monUseMontageMusic === 'function' ? (J(AX.monUseMontageMusic()) || {ok:false}) : {ok:false, error:'Bu sürümde yok'}; },
+  clear(){ return typeof AX.monClearMusic === 'function' ? (J(AX.monClearMusic()) || {ok:false}) : {ok:false, error:'Bu sürümde yok'}; },
+  canMeasure(){ return typeof AX.monMeasure === 'function'; },
+  measure(){ return J(AX.monMeasure()) || {ok:true}; }
+};
+const MON_MODES = [['off','Kapalı'], ['music','Yalnız müzik'], ['both','Müzik + sesim']];
+const MON_NOHP = 'Kablolu ya da USB kulaklık takın';
+const MON_BT_BOTH = 'Bluetooth gecikmesi kendi sesinizi dinlemeye uygun değil';
+const MON_UNPLUG = 'Kulaklık çıkarıldı, müzik durdu — kayıt sürüyor';
+const Mon = {st:null, q:{}, t:0, unplugged:false, confirmed:false, sheet:false};
+const monLabel = m=>(MON_MODES.find(x=>x[0]===m) || MON_MODES[0])[1];
+const monEff = ()=>Mon.st ? (Mon.st.effective || (Mon.st.allowed && Mon.st.allowed[Mon.st.mode] ? Mon.st.mode : 'off')) : 'off';
+const monLive = ()=>!!rec && !rec.test;            // kayıt sürüyor: müzik ve başlangıç kilitli, Kapalı'dan açılamaz; sürgüler canlı
+const monPunch = ()=>!!rec && rec.mode === 'punch'; // düzeltme kaydında kulaklık dinleme yok (ön dinleme çalınır)
+const monDb = v=>(v>=0?'+':'')+(+v).toFixed(1).replace('.',',').replace('-','−')+' dB';
+const monSec = smp=>{ const v = Math.max(0, (+smp||0)/(S.sr||48000)), m = Math.floor(v/60), s = v - m*60; return m ? m+' dk '+Math.round(s)+' sn' : String(Math.round(s*10)/10).replace('.',',')+' sn'; };
+function monGains(){ const g = Mon.st && Mon.st.gains || {}; return {music:g.music!=null ? +g.music : -6, voice:g.voice!=null ? +g.voice : 0}; }
+// motorun kuralları ekranda: kulaklık yoksa hiçbiri; Bluetooth'ta "Müzik + sesim" kapalı; web'de yalnız "Yalnız müzik"
+function monRules(st){
+  st = st || {}; const al = st.allowed || {}, dev = st.device || {}, bt = dev.kind === 'bt';
+  const why = {};
+  if(!al.music){ why.music = st.reason || MON_NOHP; why.both = why.music; }
+  else if(!al.both) why.both = st.bothReason || (bt ? MON_BT_BOTH : 'Bu cihazda yalnız müzik dinlenebilir');
+  return {music:!!al.music, both:!!al.both && !!al.music, bt, why};
+}
+function monRefresh(){
+  const has = MonApi.ok(), b = $('rvMon');
+  b.classList.toggle('hide', !has); $('recov').classList.toggle('hasmon', has);
+  if(!has){ Mon.st = null; $('recov').classList.remove('mon'); return; }
+  Mon.st = MonApi.state() || {mode:'off', effective:'off', allowed:{}};
+  monPaint();
+}
+function monPaint(){
+  if(!MonApi.ok()) return;
+  const m = monEff(), on = m !== 'off', b = $('rvMon');
+  $('rvMonT').textContent = Mon.unplugged ? 'Kulaklık yok' : monLabel(m);
+  b.classList.toggle('on', on && !Mon.unplugged); b.classList.toggle('warn', Mon.unplugged);
+  b.setAttribute('aria-label', 'Kulaklıktan dinleme: '+(Mon.unplugged ? 'kulaklık çıkarıldı' : monLabel(m)));
+  // kulaklıkla kayıt: dalga yok (kullanıcı kararı), sade durum çipi + iki sürgü (yalnız kulaklığı etkiler)
+  const panel = !!rec && !monPunch() && (on || Mon.unplugged);
+  $('recov').classList.toggle('mon', panel);
+  if(!panel) return;
+  const chip = $('rvMonChip'), mu = Mon.st && Mon.st.music;
+  chip.classList.toggle('warn', Mon.unplugged);
+  $('rvMonChipT').textContent = Mon.unplugged ? MON_UNPLUG : 'Kulaklıkta · ' + (mu && mu.name ? mu.name : 'müzik seçilmedi');
+  const g = monGains();
+  if(document.activeElement !== $('rvMonM')) $('rvMonM').value = g.music; $('rvMonMV').textContent = monDb(g.music);
+  if(document.activeElement !== $('rvMonV')) $('rvMonV').value = g.voice; $('rvMonVV').textContent = monDb(g.voice);
+  $('rvMonVRow').classList.toggle('hide', m !== 'both' || Mon.unplugged);
+  $('rvMonM').closest('.rv-mrow').classList.toggle('hide', Mon.unplugged);
+}
+// sürgüler: ~50 ms birleştirilip tek monSet; kayda etkisi yok
+function monGain(k, v){
+  if(!Mon.st) return;
+  Mon.st.gains = Object.assign({}, Mon.st.gains, {[k]:v});
+  Mon.q[k === 'music' ? 'musicGainDb' : 'voiceGainDb'] = v;
+  clearTimeout(Mon.t); Mon.t = setTimeout(()=>{ const q = Mon.q; Mon.q = {}; const r = MonApi.set(q); if(r && r.ok === false && r.error) toast(r.error); }, 50);
+  const txt = monDb(v);
+  [['rvMonMV','music'],['rvMonVV','voice'],['monMV','music'],['monVV','voice']].forEach(([id, kk])=>{ if(kk===k && $(id)) $(id).textContent = txt; });
+  [['rvMonM','music'],['rvMonV','voice'],['monM','music'],['monV','voice']].forEach(([id, kk])=>{ const el = $(id); if(kk===k && el && document.activeElement !== el) el.value = v; });
+}
+$('rvMonM').oninput = e=>monGain('music', +e.target.value);
+$('rvMonV').oninput = e=>monGain('voice', +e.target.value);
+const monTake = r=>{ if(r && r.ok !== false && r.mode) Mon.st = r; else Mon.st = MonApi.state() || Mon.st; };
+function monApply(o, after){
+  const r = MonApi.set(o);
+  if(!r || r.ok === false) toast((r && r.error) || 'Kulaklık ayarı uygulanamadı', 3600);
+  monTake(r);
+  if(o.mode && r && r.ok !== false) Mon.unplugged = false;
+  monPaint(); if(after) after(r);
+  return r;
+}
+// kayıt sürerken: Kapalı her zaman; Yalnız müzik ↔ Müzik + sesim yalnız dinleme açıksa; Kapalı'dan açmak yok
+function monCan(v, R){ if(v === 'off') return true; if(!R[v] || monPunch()) return false; if(monLive()) return monEff() !== 'off' && !Mon.unplugged; return true; }
+function monSetMode(m){
+  const st = Mon.st || {}, R = monRules(st);
+  if(m === monEff() && m === (st.mode || 'off')) return;
+  if(!monCan(m, R)){ toast(monPunch() ? 'Düzeltme kaydında kulaklık dinleme yok' : monLive() && R[m] ? 'Kayıt sürerken açılamaz' : (R.why[m] || MON_NOHP)); monSheet(); return; }
+  if(m !== 'off' && st.needConfirm && !Mon.confirmed){
+    dialog(`<h3>Kulaklık takılı mı?</h3><p>Tarayıcı kulaklığı algılayamıyor. Müzik hoparlörden çalarsa mikrofona karışır; yalnız kulaklık takılıyken açın.</p><div class="btns"><button class="btn" id="dNo">Vazgeç</button><button class="btn pri" id="dYes">Evet, takılı</button></div>`, ()=>{
+      $('dNo').onclick = ()=>{ closeDialog(); monSheet(); };
+      $('dYes').onclick = ()=>{ closeDialog(); Mon.confirmed = true; monApply({mode:m, confirmed:true}, ()=>monSheet()); };
+    });
+    return;
+  }
+  monApply(m !== 'off' && st.needConfirm ? {mode:m, confirmed:true} : {mode:m}, ()=>monSheet());
+}
+function monLatText(st){
+  const n = v=>String(Math.round(v*10)/10).replace('.',',');
+  if(!(st.latMs > 0)) return ['Gecikme bilinmiyor', 'Ölçün; ölçüm yoksa sistemin bildirdiği gecikme kullanılır.'];
+  const src = st.latSource === 'ölçüm' ? 'bu kulaklık türünde ölçüldü' : 'sistemin bildirdiği';
+  return ['Gidiş-dönüş gecikmesi '+n(st.latMs)+' ms', 'Kaynak: '+src+'. Kayıt bitince ses bu kadar kaydırılıp müziğe hizalanır.'];
+}
+const MON_DEV = {wired:'Kablolu kulaklık', usb:'USB kulaklık / ses kartı', line:'Hat çıkışı', bt:'Bluetooth kulaklık', web:'Tarayıcı'};
+function monSheet(){
+  if(!MonApi.ok()) return;
+  const keep = Mon.sheet && $('sheet').classList.contains('on') ? $('shBody').scrollTop : 0;
+  Mon.st = MonApi.state() || Mon.st || {mode:'off', effective:'off', allowed:{}};
+  const st = Mon.st, m = monEff(), R = monRules(st), dev = st.device || {}, mu = st.music, live = monLive(), punch = monPunch(), g = monGains();
+  const devName = MON_DEV[dev.kind] || (st.device ? 'Çıkış' : 'Kulaklık takılı değil');
+  const segB = MON_MODES.map(([v, l])=>`<button data-v="${v}" class="${m===v?'on':''}" ${monCan(v, R) ? '' : 'disabled'} aria-pressed="${m===v}">${l}</button>`).join('');
+  let why = '';
+  if(!R.music) why = `<div class="mon-why"><b>${esc(R.why.music)}</b></div>`;
+  else if(!R.both) why = `<div class="mon-why">Müzik + sesim: <b>${esc(R.why.both)}</b></div>`;
+  const warn = new Set(st.warn || []), notes = [];
+  if(R.bt) warn.add('bt');
+  if(m === 'both' && st.latMs > 40) warn.add('lat');
+  if(Mon.unplugged) notes.push(`<div class="mon-warn">${MON_UNPLUG}</div>`);
+  if(punch) notes.push(`<div class="mon-note">Düzeltme kaydında kulaklık dinleme yok; ön dinleme çalınır.</div>`);
+  else if(live) notes.push(`<div class="mon-note">Kayıt sürüyor: müzik ve başlangıç kayıt başlamadan seçilir. Seviyeler canlı değişir, yalnız kulaklığı etkiler.</div>`);
+  if(warn.has('bt') && m !== 'off') notes.push(`<div class="mon-warn">Bluetooth'ta hizalama kayabilir. En doğru sonuç için kablolu ya da USB kulaklık kullanın.</div>`);
+  if(warn.has('line') && m !== 'off') notes.push(`<div class="mon-warn">Hat çıkışı: hoparlöre bağlıysa müzik kayda girer. Yalnız kulaklıkla kullanın.</div>`);
+  if(m === 'both'){
+    notes.push(`<div class="mon-note">Ses kartınızda Direct Monitor varsa onu kullanın ve burada Yalnız müzik'i seçin.</div>`);
+    if(warn.has('lat') && st.latMs > 0) notes.push(`<div class="mon-warn">Bu telefonda kendi sesiniz ~${Math.round(st.latMs)} ms gecikmeli duyulur; Yalnız müzik önerilir.</div>`);
+  }
+  const lat = monLatText(st), mm = st.montageMusic, lock = live || punch;
+  const mus = mu && mu.name ? `${esc(mu.name)}${mu.len > 0 ? ' · '+monSec(mu.len) : ''}` : '<span style="color:var(--muted)">Müzik seçilmedi</span>';
+  const startS = mu ? Math.round((mu.start||0)/(S.sr||48000)*10)/10 : 0;
+  openSheet('Kulaklıktan dinleme', `
+    <div class="mon-dev ${R.music || dev.kind==='web' ? '' : 'no'}">${ic('headset')}<div>${esc(devName)}${dev.name && dev.kind!=='web' && dev.name!==devName ? `<small>${esc(dev.name)}</small>` : ''}${dev.kind==='web' ? '<small>Tarayıcı kulaklığı algılayamaz; açarken sorulur.</small>' : ''}</div></div>
+    <div class="mon-lbl">Kayıtta kulaklıkta duyulan</div>
+    <div class="seg g3" id="monMode" style="margin-bottom:12px">${segB}</div>
+    ${why}${notes.join('')}
+    <div id="monMore" class="${m==='off' ? 'hide' : ''}">
+      <div class="mon-lbl">Dinlenecek müzik</div>
+      <div class="mon-mus"><span id="monMusName">${mus}</span>${mu && !lock && typeof AX.monClearMusic === 'function' ? `<button class="btn" id="monClr" aria-label="Müziği bırak">${ic('x')}</button>` : ''}</div>
+      <div class="btns" style="margin-top:4px"><button class="btn" id="monPick" ${lock?'disabled':''}>${ic('folder')}Dosya seç</button>${mm ? `<button class="btn" id="monMt" ${lock?'disabled':''}>${ic('music')}Montajdaki müzik</button>` : ''}</div>
+      <div class="mon-lbl">Müzik başlangıcı</div>
+      <div class="mon-start"><input class="field num" id="monStart" inputmode="decimal" value="${String(startS).replace('.',',')}" ${lock || !mu ? 'disabled' : ''} aria-label="Müzik başlangıcı (sn)"><span style="color:var(--muted);font-size:13px">sn · kayıt başlayınca müzik buradan çalar</span></div>
+      <div class="mon-lbl">Kulaklıkta seviye (kayda etkisi yok)</div>
+      <div class="mon-sl"><span>Müzik</span><input type="range" id="monM" min="-40" max="6" step="0.5" value="${g.music}" aria-label="Kulaklıkta müzik seviyesi"><b class="num" id="monMV">${monDb(g.music)}</b></div>
+      <div class="mon-sl ${m==='both'?'':'dis'}"><span>Sesim</span><input type="range" id="monV" min="-40" max="6" step="0.5" value="${g.voice}" ${m==='both'?'':'disabled'} aria-label="Kulaklıkta kendi sesim seviyesi"><b class="num" id="monVV">${monDb(g.voice)}</b></div>
+    </div>
+    <div class="mon-lat"><div>${lat[0]}<small>${lat[1]}</small></div>${MonApi.canMeasure() ? `<button class="btn" id="monLat" ${live || st.measuring || !R.music ? 'disabled' : ''}>${st.measuring ? 'Ölçülüyor…' : 'Gecikmeyi ölç'}</button>` : ''}</div>
+  `, ()=>{ Mon.sheet = false; });
+  Mon.sheet = true; $('shBody').scrollTop = keep;
+  $('monMode').onclick = e=>{ const b = e.target.closest('button'); if(!b || b.disabled) return; monSetMode(b.dataset.v); };
+  $('monM').oninput = e=>monGain('music', +e.target.value);
+  $('monV').oninput = e=>monGain('voice', +e.target.value);
+  $('monPick').onclick = ()=>{ const r = MonApi.pick(); if(r && r.ok === false) toast(r.error || 'Müzik seçilemedi'); };
+  if($('monMt')) $('monMt').onclick = ()=>{ const r = MonApi.useMontage(); if(!r || r.ok === false){ toast((r && r.error) || 'Montajda müzik yok'); return; } monTake(r); monPaint(); monSheet(); toast('Montajdaki müzik seçildi'); };
+  if($('monClr')) $('monClr').onclick = ()=>{ const r = MonApi.clear(); if(r && r.ok === false){ toast(r.error || 'Bırakılamadı'); return; } monTake(r); monPaint(); monSheet(); };
+  $('monStart').onchange = e=>{ const v = Math.max(0, parseFloat(String(e.target.value).replace(',', '.')) || 0); monApply({start:Math.round(v*(S.sr||48000))}, ()=>monSheet()); };
+  if($('monLat')) $('monLat').onclick = ()=>monMeasureAsk();
+}
+// kulaklık yolunun gidiş-dönüş gecikmesi (AX.monMeasure); sonuç "lat" olayı {mon:true}
+function monMeasureAsk(){
+  if(S.busy || monLive()) return;
+  confirmDialog('Kulaklık gecikmesi ölçülsün mü?', 'Kulaklığın bir tekini telefonun mikrofonuna yaklaştırın (USB ses kartında çıkışı bir kabloyla girişe bağlayın). Kulaklıktan 5 kısa “tık” çalınıp mikrofondan dinlenecek; sessiz bir yerde 3 saniye bekleyin.', 'Ölç', ()=>{
+    const go = ()=>{ const r = MonApi.measure(); if(r && r.ok === false){ toast(r.error || 'Ölçülemedi'); return; } const b = $('monLat'); if(b){ b.disabled = true; b.textContent = 'Ölçülüyor…'; } };
+    if(!AX.hasMic()){ S.permCb = ok=>{ if(ok) go(); else toast('Mikrofon izni gerekli'); }; AX.askMic(); } else go();
+  });
+}
+function monOnLat(d){
+  const b = $('monLat'); if(b){ b.disabled = false; b.textContent = 'Gecikmeyi ölç'; }
+  if(!d.ok){ toast(d.error || 'Ölçülemedi'); }
+  else toast('Kulaklık gecikmesi '+String(Math.round((d.latMs!=null ? d.latMs : d.total)*10)/10).replace('.',',')+' ms · hizalamada bu kullanılır');
+  Mon.st = MonApi.state() || Mon.st; monPaint();
+  if(Mon.sheet && $('sheet').classList.contains('on')) monSheet();
+}
+function monOnPick(ev){
+  if(!ev.ok){ if(!ev.cancelled) toast(ev.error || 'Müzik açılamadı'); return; }
+  const r = ev.result && ev.result.mon; monTake(r && r.mode ? r : null);
+  const open = Mon.sheet && $('sheet').classList.contains('on'); monPaint(); if(open) monSheet();
+  const mu = Mon.st && Mon.st.music; if(!open) toast(mu && mu.name ? 'Müzik seçildi: '+mu.name : 'Müzik seçildi');   // sayfa açıksa ad orada görünür
+}
+// motor olayı "monitor": {state:"started"|"stopped"|"devices", reason?:"unplugged"|"error"|"user"|"end"}
+function monOnEvent(d){
+  d = d || {};
+  Mon.st = MonApi.state() || Mon.st;
+  if(d.state === 'stopped' && d.reason === 'unplugged'){
+    if(rec && !rec.test){ Mon.unplugged = true; vib(); }   // kalıcı şerit (çip) yeter; bildirim yazıların üstüne binmesin
+    else toast('Kulaklık çıkarıldı · müzik kapandı');
+  } else if(d.state === 'stopped' && d.reason === 'error' && rec && !rec.test) toast('Kulaklık çıkışı kapandı · kayıt sürüyor');
+  monPaint(); if(Mon.sheet && $('sheet').classList.contains('on') && !(document.activeElement && /^mon[MV]$/.test(document.activeElement.id))) monSheet();
+}
+$('rvMon').onclick = ()=>monSheet();
+$('rvMonChip').onclick = ()=>monSheet();
 
 // ---- first-run intro ----
 // desktop (mouse + wide screen): no airplane-mode reminder
@@ -4756,7 +5017,7 @@ renderTools();
   const rs = J(AX.recState());
   if(st && st.open){
     enterEditor(st);
-    if(rs && rs.on){ rec = {mode:'insert', a:0, pre:0, blocks:[], from:0, m:newMeter(), paused:!!rs.paused}; $('recov').classList.remove('hide'); sizeRecCanvas(); recPoll(); }
+    if(rs && rs.on){ rec = {mode:'insert', a:0, pre:0, blocks:[], from:0, m:newMeter(), paused:!!rs.paused}; monRefresh(); $('recov').classList.remove('hide'); sizeRecCanvas(); recPoll(); }
   } else { renderHome(); showScreen('home'); }
   // launch reminder: × hides it until the next launch, "Bir daha gösterme" for good (back via Ayarlar)
   if(S.settings.tipHide || DESKTOP) $('hTip').remove();

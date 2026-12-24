@@ -796,6 +796,18 @@ class Project {
     this.bed = null; this.firstBed = null; this.bedListen = true;   // music track (part of every history snapshot)
     this.clipSeq = 1;   // 0.9.0: next music clip id (grows project-wide; never reused by history states)
     this.montage = null;   // 0.10.0: Montaj sayfası (own history; its sources are kept by gc)
+    this.monMusic = null;  // 0.11.0: music for headphone listening while recording {src, name, start, montage} (project.json "mon")
+    this.recSync = {};     // 0.11.0: take source id -> recSync (alignment of takes recorded with headphone music)
+  }
+  /** 0.11.0 (Project.monRefs): the headphone music and the music of pending takes are kept; with prune, entries whose
+   *  take is gone are dropped */
+  monRefs(refs, prune){
+    if(this.monMusic){ const ms = jInt(this.monMusic.src, -1); if(this.sources.has(ms)) refs.add(ms); else if(prune) this.monMusic = null; }
+    for(const key of Object.keys(this.recSync)){
+      const e = this.recSync[key];
+      if(!isObj(e) || !refs.has(jInt(e.src, -1))){ if(prune) delete this.recSync[key]; continue; }
+      if(!jBool(e.applied, false) && 'musicSrc' in e) refs.add(jInt(e.musicSrc, -1));
+    }
   }
   nextClipId(){ return this.clipSeq++; }
   /** mix length: max(voice end, end of the last music clip) */
@@ -816,6 +828,7 @@ class Project {
     if(bedBoard && bedBoardProject === this.id) for(const c of bedBoard.clips) s.add(c.src);   // music clipboard
     if(this.montage) for(const k of this.montage.curRefs()) s.add(k);   // 0.10.0: the montage's voice copy and music
     if(mtBoardM && mtBoardProject === this.id) for(const c of mtBoardM.clips) s.add(c.src);
+    if(this.monMusic) s.add(jInt(this.monMusic.src, -1));   // 0.11.0: played while recording
     s.delete(SIL); return s;
   }
   needsLoad(){ for(const id of this.residentSet()){ const s = this.sources.get(id); if(s && !s.loaded) return true; } return false; }
@@ -950,6 +963,7 @@ class Project {
     if(this.recSrc >= 0) s.add(this.recSrc);
     if(this.montage) for(const k of this.montage.refs()) s.add(k);   // 0.10.0: every montage state
     if(mtBoardM && mtBoardProject === this.id) for(const c of mtBoardM.clips) s.add(c.src);
+    this.monRefs(s, false);
     return s;
   }
   reclaimable(){
@@ -962,7 +976,7 @@ class Project {
   }
   bytes(){ let b = 0; for(const s of this.sources.values()) b += s.bytes(); return b; }
   gc(){
-    const keep = this.referenced(true, true);
+    const keep = this.referenced(true, true); this.monRefs(keep, true);
     for(const k of [...this.sources.keys()]) if(!keep.has(k)){ this.sources.delete(k); deleteChunks(this.id, k); }
   }
   meta(){
@@ -980,6 +994,8 @@ class Project {
     if(this.bed || this.firstBed || this.clipSeq > 1) m.clipSeq = this.clipSeq;
     if(!this.bedListen) m.bedListen = false;
     if(this.montage) m.montage = 1;   // 0.10.0 (Android project.json "montage":1); the montage itself is kv "mt:<id>"
+    if(this.monMusic) m.mon = deep(this.monMusic);   // 0.11.0 (Android "mon", "recSync"; written only when present)
+    if(Object.keys(this.recSync).length) m.recSync = deep(this.recSync);
     return m;
   }
   saveSoon(){ clearTimeout(this.saveT); this.saveT = setTimeout(() => this.save(), 400); }
@@ -1065,6 +1081,8 @@ async function loadProject(id){
     p.firstBed = bedFrom(bedFromLegacy(m.firstBed, m.first ? total(segsFrom(m.first)) : 0, p.sr));
   }
   p.bedListen = m.bedListen !== false;
+  p.monMusic = isObj(m.mon) ? deep(m.mon) : null;
+  if(isObj(m.recSync)) for(const k of Object.keys(m.recSync)) p.recSync[k] = deep(m.recSync[k]);
   p.bumpClipSeq();
   if(m.first){
     const f0 = segsFrom(m.first); const all = [p.segs, ...p.undo.map(u => u.segs), ...p.redo.map(u => u.segs)]; const f = p.first = all.find(l => sameSegs(l, f0)) || f0;
@@ -2123,6 +2141,7 @@ function onMic(f, frame){
   }
   if(r.paused) return;
   if(r.discard > 0){ const d = Math.min(r.discard, n - off); r.discard -= d; off += d; if(off >= n) return; }
+  if(r.mon) monPart(r, frame, off, p.sr);
   r.src.append(f, off, n - off);
   const now = performance.now();
   if(now - r.lastFlush > 1000){ r.lastFlush = now; p.save(); }
@@ -2164,8 +2183,10 @@ function recStartImpl(mode, aD, bD, test){
     closeMic(); try { actx.close(); } catch(e){} actx = null; workletReady = null;
   }
   ctx();
+  if(!test) monBegin(r, p);
   openMic().then(() => {
     if(rec !== r) return;
+    monMicReady(r);
     if(pre > 0){ player = new Player(p.edl(), p.sr, a - pre, a, null); player.start(); r.alignFrame = alignFrameFor(player.t0 + pre / p.sr); r.discard = 0; }
   }).catch(e => {
     if(rec !== r) return;
@@ -2179,10 +2200,11 @@ async function finishRec(r){
   if(rec === r) rec = null;
   stopPlay(); closeMic(); keepAwake(false);
   const p = cur;
-  if(!p || !p.sources.has(r.src.id)) return;
+  if(!p || !p.sources.has(r.src.id)){ monFinish(r, null, 0); return; }
   r.src.finish();
   const n = r.src.len;
   p.recSrc = -1;
+  const sync = monFinish(r, r.testing ? null : p, n);
   const roomNew = r.roomDone && !!r.roomProfile;
   if(roomNew){ p.noise = r.roomProfile; p.noiseA = -1; p.noiseB = -1; p.roomDb = r.roomDb; }
   if(n > 0 && !r.testing){
@@ -2195,7 +2217,7 @@ async function finishRec(r){
     auto = res.indexOf('"busy":true') >= 0;
   }
   emit('rec', {done:true, a:r.testing ? 0 : r.insA, b:r.testing ? 0 : r.insA + n, error:r.error || '', punch:r.punch, left:!!r.left,
-    room:roomNew, roomDb: roomNew ? r.roomDb : -999, auto, lowSpace:false});
+    room:roomNew, roomDb: roomNew ? r.roomDb : -999, auto, lowSpace:false, ...(sync ? {sync} : {})});
 }
 /** both ends to zero crossings; if that would empty the range (both ends on the same crossing), keep the selection
  *  unsnapped (Engine.snapRange: otherwise crop would delete everything, cut/delete/mute add an empty step) */
@@ -2223,6 +2245,7 @@ function calInput(f, frame){
 function calFinish(k, error){
   if(k.done) return; k.done = true; cal = null; clearTimeout(k.timer);
   stopPlay(); if(!rec) closeMic();
+  if(k.mon){ monMeasureDone(k, error); return; }   // 0.11.0 headphone path: Ayarlar › Hizalama values stay
   if(error){ emit('lat', {ok:false, error}); return; }
   const off = D.latencyMeasure(k.buf, k.n, k.sr, k.expect);
   if(isNaN(off)){ emit('lat', {ok:false, error:'Test sesleri duyulamadı. Telefonun sesini açın, kulaklığı çıkarın ve sessiz bir yerde tekrar deneyin.'}); return; }
@@ -2237,6 +2260,293 @@ function calFinish(k, error){
   settings.latEngine = 'Web Audio · ' + (c ? c.sampleRate : 0) + ' Hz'; saveSettings();
   emit('lat', {ok:true, residual: Math.round(off * 100) / 100, fix: settings.latMs, key:'latMs', sfx:'', auto, timestamps:false, total: settings.latMeasured,
     out: Math.round(outMs * 10) / 10, in: Math.round(inMs * 10) / 10, rtt, engineOut: settings.latEngine, engineIn: settings.latEngine, aa:false});
+}
+
+// =====================================================================================
+// 0.11.0: kayıtta kulaklıktan dinleme (docs/KULAKLIK-0110.md §3 Web, köprü docs/KOPRU-YENI.md "0.11.0").
+// Web: only "Yalnız müzik". The recording graph is untouched (getUserMedia -> worklet -> project source); the music
+// plays through its own AudioBufferSource -> GainNode -> destination chain in the same AudioContext and is never
+// connected to the capture path, so the take stays microphone only. A browser cannot tell whether headphones are
+// plugged in: the user confirms it once per session ("Kulaklık takılı mı?"). Unplugging is detected only on a best
+// effort basis (devicechange + an audio output that disappeared from enumerateDevices): the music then stops at once.
+// Alignment: music frame mA is scheduled at context time tA; the microphone sample of context frame F was sung while
+// the listener heard the music scheduled at F/sr - L, L = baseLatency + outputLatency + input track latency (what the
+// browser reports) + the residual measured with AX.monMeasure ("ölçüm"), else 0 ("sistem"). The result is stored as
+// recSync (same JSON as Android) and placed into the montage with the same rules as Engine.placeSync.
+// =====================================================================================
+const MON_GAIN_MIN = -40, MON_GAIN_MAX = 6, MON_MUSIC_DEF = -6, MON_VOICE_DEF = 0, MON_LAT_WARN_MS = 40;
+const MON_BOTH_WEB = "Web'de yalnız müzik dinlenebilir", MON_CONFIRM = 'Kulaklık onayı gerekli';
+const MON_DEV_WEB = {id:0, type:0, kind:'web', name:'Tarayıcı'};
+const monModeOf = m => m === 'music' || m === 'both' ? m : 'off';
+const monGainDb = (db, def) => (typeof db !== 'number' || !isFinite(db)) ? def : Math.max(MON_GAIN_MIN, Math.min(MON_GAIN_MAX, db));
+const monLin = db => db <= MON_GAIN_MIN ? 0 : Math.fround(Math.pow(10, db / 20));
+const monSd = (k, def) => { const v = settings[k]; return typeof v === 'number' && isFinite(v) ? v : def; };
+let monConfirmed = false;
+/** a real take is running (the level screen's test take does not count: music can still be chosen there) */
+const monLive = () => !!rec && !rec.testing;   // "Kulaklık takılı" confirmed in this page session (never stored)
+let monSes = null, monStopped = null, monFor = null;
+const monTaps = [];         // test hook: extra destinations of the monitor output (loopback in tools/wasm/webtest/kulaklik.js)
+const monMode = () => monModeOf(settings.monMode);
+const monGainSet = music => music ? monGainDb(settings.monMusicDb, MON_MUSIC_DEF) : monGainDb(settings.monVoiceDb, MON_VOICE_DEF);
+/** web: music only, and only once the user said headphones are plugged in */
+const monEffective = mode => mode === 'music' && monConfirmed ? 'music' : 'off';
+/** {correction ms, source, measured round trip, system round trip} (Engine.monLat, one route "web") */
+function monLat(){
+  const fix = monSd('monFix_web', NaN), rtt = monSd('monRtt_web', NaN), sys = monSd('monSys_web', NaN), measured = !isNaN(fix);
+  return [measured ? fix : 0, measured ? 'ölçüm' : 'sistem', rtt, sys];
+}
+/** what the browser reports now (output + input), seconds */
+function monSysLat(){ return latEstimate(); }
+
+/** Plays a mono reader (project rate) from frame `from` through the monitor output: buffers scheduled ~1.5 s ahead
+ *  on the AudioContext clock (pages playing audio are not timer-throttled). Each (re)start is an anchor
+ *  [context time, reader frame]. */
+class MonPlay {
+  constructor(rd, len, sr, from, gainLin){
+    const c = ctx(); this.rd = rd; this.len = len; this.sr = sr; this.pos0 = Math.max(0, Math.min(len, from)); this.nodes = []; this.stopped = true;
+    this.out = c.createGain(); this.out.gain.value = gainLin; this.out.connect(c.destination);
+    for(const t of monTaps){ try { this.out.connect(t); } catch(e){} }
+    this.anchors = []; this.played = 0;
+  }
+  setGain(lin){ const c = actx; if(!c || !this.out) return; try { this.out.gain.setTargetAtTime(lin, c.currentTime, 0.015); } catch(e){ this.out.gain.value = lin; } }
+  /** starts (or resumes) at context time `when` from frame this.pos0 */
+  start(when){
+    const c = ctx(); this.stopped = false; this.tA = Math.max(when, c.currentTime + 0.02); this.mA = this.pos0; this.next = this.pos0;
+    this.anchors.push([this.tA, this.mA]);
+    const pump = () => {
+      if(this.stopped) return;
+      const c = actx; if(!c) return;
+      while(this.next < this.len && this.tA + (this.next - this.mA) / this.sr < c.currentTime + 1.5){
+        const n = Math.min(Math.floor(this.sr / 2), this.len - this.next), f = new Float32Array(n);
+        this.rd.read(this.next, f, 0, n);
+        const buf = c.createBuffer(1, n, this.sr); buf.getChannelData(0).set(f);
+        const s = c.createBufferSource(); s.buffer = buf; s.connect(this.out);
+        // late (main thread was blocked): start inside the buffer so every frame keeps its scheduled time (alignment)
+        const at = this.tA + (this.next - this.mA) / this.sr, now = c.currentTime;
+        if(at >= now) s.start(at); else if(now - at < n / this.sr) s.start(now, now - at);
+        this.nodes.push({s, end: at + n / this.sr}); this.next += n; this.played += n;
+      }
+      const t = c.currentTime; this.nodes = this.nodes.filter(x => x.end > t - 0.5);
+    };
+    pump(); clearInterval(this.iv); this.iv = setInterval(pump, 50);
+  }
+  /** reader frame heard (scheduled) at context time t */
+  at(t){ return this.stopped ? this.pos0 : Math.max(this.mA, Math.min(this.len, Math.round(this.mA + (t - this.tA) * this.sr))); }
+  pause(){ if(this.stopped) return; const c = actx; this.pos0 = this.at(c ? c.currentTime : this.tA); this.halt(); }
+  halt(){ this.stopped = true; clearInterval(this.iv); for(const x of this.nodes){ try { x.s.stop(); x.s.disconnect(); } catch(e){} } this.nodes = []; }
+  close(){ this.halt(); try { this.out.gain.value = 0; this.out.disconnect(); } catch(e){} }
+}
+
+/** audio outputs listed by the browser (ids), or null when it lists none (no permission / not supported) */
+async function monOutputs(){
+  try { const l = await navigator.mediaDevices.enumerateDevices(); const o = l.filter(d => d.kind === 'audiooutput' && d.deviceId).map(d => d.deviceId); return o.length ? o : null; }
+  catch(e){ return null; }
+}
+try {
+  navigator.mediaDevices.addEventListener('devicechange', async () => {
+    const s = monSes;
+    if(s && s.active && s.outs){
+      const now = await monOutputs();
+      // an output that was there when the music started has gone: treat it as the headphones (music stops, take goes on)
+      if(now && s.outs.some(id => id !== 'default' && id !== 'communications' && !now.includes(id))) monKill(s, 'unplugged');
+      else if(now) s.outs = now;
+    }
+    emit('monitor', {state:'devices'});
+  });
+} catch(e){}
+
+function monKill(s, why){
+  if(!s || !s.active) return;
+  s.active = false; s.stopped = why; if(s.play) s.play.close();
+  if(monFor && monSes === s && why !== 'end') monStopped = why;
+  emit('monitor', {state:'stopped', reason: why});
+}
+
+function monState(){
+  const p = cur, mode = monMode(), s = monSes, L = monLat();
+  const latMs = !isNaN(L[2]) ? L[2] : L[3], measured = !isNaN(L[2]);
+  const warn = [];
+  if(mode === 'both' && !isNaN(latMs) && latMs > MON_LAT_WARN_MS) warn.push('lat');
+  const o = {ok:true, mode, effective: monEffective(mode), active: !!(s && s.active), allowed:{music:true, both:false},
+    reason:null, bothReason: MON_BOTH_WEB, warn, device: MON_DEV_WEB,
+    latMs: isNaN(latMs) ? null : Math.round(latMs * 10) / 10, latSource: isNaN(latMs) ? null : measured ? 'ölçüm' : 'sistem'};
+  const mm = p ? p.monMusic : null, ms = mm ? p.sources.get(jInt(mm.src, -1)) : null;
+  o.music = ms ? {src:ms.id, name: jStr(mm.name, 'Müzik'), len:ms.len, start: Math.max(0, Math.min(ms.len, jInt(mm.start, 0))), montage: jBool(mm.montage, false)} : null;
+  const mc = monMontageClip(p);
+  o.montageMusic = mc ? {name:mc.name, len:mc.srcLen, start:mc.srcStart} : null;
+  o.gains = {music: monGainSet(true), voice: monGainSet(false)};
+  o.stopped = monStopped; o.measuring = !!(cal && cal.mon);
+  o.needConfirm = !monConfirmed;   // web only (docs/KULAKLIK-0110.md "Arayüz notları"): ask "Kulaklık takılı mı?"
+  return o;
+}
+function monMontageClip(p){
+  const m = p ? p.montage : null; if(!m || !m.cur.music.length) return null;
+  const c = m.cur.music[0]; return p.sources.has(c.src) ? c : null;
+}
+function monSet(json){
+  let j; try { j = JSON.parse(json); } catch(e){ j = null; } if(!isObj(j)) return err('Geçersiz istek');
+  const s = monSes, recording = !!rec && !rec.testing;
+  if('mode' in j){
+    const want = monModeOf(jStr(j.mode, ''));
+    if(want === 'both') return err(MON_BOTH_WEB);
+    if(want === 'music' && !monConfirmed){ if(jBool(j.confirmed, false)) monConfirmed = true; else return err(MON_CONFIRM); }
+    if(recording && want !== 'off' && !(s && s.active)) return err('Kayıt sürerken açılamaz');
+    settings.monMode = want; saveSettings();
+    if(s && s.active && want === 'off') monKill(s, 'user');
+  } else if(jBool(j.confirmed, false)) monConfirmed = true;
+  if('musicGainDb' in j){ const g = monGainDb(jNum(j.musicGainDb, NaN), MON_MUSIC_DEF); settings.monMusicDb = g; saveSettings(); if(s && s.play) s.play.setGain(monLin(g)); }
+  if('voiceGainDb' in j){ const g = monGainDb(jNum(j.voiceGainDb, NaN), MON_VOICE_DEF); settings.monVoiceDb = g; saveSettings(); }
+  if('start' in j){
+    const p = cur; if(!p || !p.monMusic) return err('Önce müzik seçin');
+    if(recording) return err('Kayıt sürerken değiştirilemez');
+    const ms = p.sources.get(jInt(p.monMusic.src, -1)), len = ms ? ms.len : 0;
+    p.monMusic.start = Math.max(0, Math.min(len, jround(jNum(j.start, 0)))); p.saveSoon();
+  }
+  return J(monState());
+}
+
+/** red button (recGo / recStart): the session starts once the microphone is open. Off: nothing at all. */
+function monBegin(r, p){
+  if(r.punch || r.testing || r.mon || monMode() === 'off') return;
+  if(monEffective(monMode()) === 'off') return;   // not confirmed in this session: same as off
+  const mm = p.monMusic, ms = mm ? p.sources.get(jInt(mm.src, -1)) : null;
+  if(!ms || ms.len <= 0) return;   // no music chosen: the take goes on without monitoring
+  monFor = r; monStopped = null;
+  const L = monLat();
+  const s = r.mon = monSes = {active:false, stopped:null, mode:'music', src:ms, musicSrc:ms.id, musicName: jStr(mm.name, 'Müzik'),
+    musicStart: Math.max(0, Math.min(ms.len, jInt(mm.start, 0))), fix:L[0], corrSource:L[1], measuredRtt:L[2], parts:[], needPart:true, outs:null, play:null};
+  const go = () => {
+    if(monSes !== s || r.done || s.play) return;
+    if(!ms.loaded){ p.ensureResident().then(go, () => {}); return; }
+    const c = ctx();
+    s.play = new MonPlay({read:(pos, o, off, n) => ms.read(pos, o, off, n, 1)}, ms.len, p.sr, s.musicStart, monLin(monGainSet(true)));
+    s.sysL = monSysLat(); s.L = s.sysL + s.fix / 1000;
+    s.play.start(c.currentTime + 0.08); s.active = true;
+    if(r.paused) s.play.pause();
+    monOutputs().then(o => { s.outs = o; });
+    emit('monitor', {state:'started', mode:'music', device: MON_DEV_WEB});
+  };
+  if(MIC.stream) go(); else s.go = go;
+}
+function monMicReady(r){ const s = r && r.mon; if(s && s.go){ const g = s.go; s.go = null; g(); } }
+function monPause(r, on){
+  const s = r && r.mon; if(!s || !s.active || !s.play) return;
+  if(on) s.play.pause();
+  else { s.needPart = true; s.play.start(ctx().currentTime + 0.05); }
+}
+/** onMic: the first sample appended after a start or a resume begins a part: [file sample, context time] */
+function monPart(r, frame, off, psr){
+  const s = r.mon; if(!s || !s.needPart || !s.play || !s.play.anchors.length) return;
+  s.needPart = false;
+  s.parts.push([r.src.len, frame / actx.sampleRate + off / psr, s.play.anchors.length - 1]);
+}
+/** recording end: closes the session, writes recSync (only if the music played). The "rec" event's "sync" or null. */
+function monFinish(r, p, len){
+  if(monFor !== r) return null;
+  monFor = null;
+  const s = monSes; monSes = null;
+  if(!s) return null;
+  const was = s.stopped; monKill(s, 'end'); s.stopped = was;
+  if(s.sysL != null && isFinite(s.sysL)){ settings.monSys_web = Math.round(s.sysL * 10000) / 10; saveSettings(); }
+  if(!p || !s.play || len <= 0 || !s.parts.length) return null;
+  const sr = p.sr, parts = [];
+  for(const [s0, t, k] of s.parts){
+    const a = s.play.anchors[k];
+    parts.push([s0, Math.round(a[1] + (t - s.L - a[0]) * sr) - s0 - s.musicStart]);
+  }
+  const sys = s.sysL * 1000, latMs = !isNaN(s.measuredRtt) ? s.measuredRtt : sys;
+  const e = {src:r.src.id, musicSrc:s.musicSrc, musicName:s.musicName, musicStart:s.musicStart, source:s.corrSource, bt:false,
+    latMs: isFinite(latMs) ? Math.round(latMs * 10) / 10 : -1, mode:'music', kind:'web', applied:false,
+    offsetSamples: parts[0][1], parts, ts: !!MIC.worklet};
+  if(was && was !== 'end') e.stopped = was;
+  p.recSync[String(r.src.id)] = e;
+  return e;
+}
+
+/** AX.monMeasure: click track through the monitor output, microphone records (headphone held to it); the residual
+ *  between where the alignment formula (correction 0) puts the clicks and where they are heard = correction */
+function monMeasure(){
+  if(rec || cal) return err('Kayıt sürerken ölçülemez');
+  if(busy) return err('Bir işlem sürüyor');
+  if(!monConfirmed) return err('Önce kulaklığın takılı olduğunu onaylayın (Yalnız müzik)');
+  stopPlay();
+  const c = ctx(), sr = c.sampleRate, pre = sr, sig = D.latencySignal(sr, pre), expect = D.latencyClicks(sr);
+  const k = cal = {mon:true, sr, expect, buf: new Float32Array(Math.floor(expect[expect.length - 1] + 1.3 * sr)), n:0, alignFrame:null, done:false, est:0, play:null};
+  openMic().then(() => {
+    if(cal !== k) return;
+    k.play = new MonPlay({read:(pos, o, off, n) => { for(let i = 0; i < n; i++){ const x = pos + i; o[off + i] = x >= 0 && x < sig.length ? sig[x] : 0; } }}, sig.length, sr, 0, 1);
+    k.play.start(c.currentTime + 0.06);
+    k.est = monSysLat(); k.alignFrame = Math.round((k.play.tA + pre / sr + k.est) * sr);
+    k.timer = setTimeout(() => calFinish(k), (sig.length / sr + 2.5) * 1000);
+  }).catch(e => calFinish(k, (e && e.name === 'NotAllowedError') ? 'Mikrofon izni verilmedi' : 'Mikrofon açılamadı'));
+  emit('monitor', {state:'devices'});
+  return J({ok:true});
+}
+function monMeasureDone(k, error){
+  if(k.play) k.play.close();
+  if(error){ emit('lat', {ok:false, mon:true, error}); return; }
+  const off = D.latencyMeasure(k.buf, k.n, k.sr, k.expect);
+  if(isNaN(off)){ emit('lat', {ok:false, mon:true, error:'Test sesleri duyulamadı. Kulaklığın bir tekini mikrofona yaklaştırın ve sessiz bir yerde tekrar deneyin.'}); return; }
+  const fix = Math.max(-200, Math.min(800, off)), sys = k.est * 1000, rtt = Math.round((sys + fix) * 10) / 10;
+  settings.monFix_web = Math.round(fix * 1000) / 1000; settings.monRtt_web = rtt; settings.monSys_web = Math.round(sys * 10) / 10; saveSettings();
+  emit('lat', {ok:true, mon:true, residual: Math.round(off * 100) / 100, fix: settings.monFix_web, latMs: rtt, latSource:'ölçüm', kind:'web', timestamps:false});
+}
+
+/** Engine.placeSync: the music of the last take recorded with headphone music goes into the montage
+ *  (docs/KULAKLIK-0110.md "Montaja yerleştirme"). New montage (untouched voice): the voice may move right (split at
+ *  pause parts); existing montage: the voice stays, the music's start is cut. The same music + start is never added
+ *  twice. Returns the new state or null; info gets {placed, reason | music, voiceShift}. */
+function placeSync(p, m, s, fresh, info){
+  let e = null; const ks = Object.keys(p.recSync);
+  for(const k of ks){ const x = p.recSync[k]; if(isObj(x) && !jBool(x.applied, false) && 'musicSrc' in x && (e == null || jInt(x.src, 0) > jInt(e.src, 0))) e = x; }
+  if(e == null) return null;
+  const take = jInt(e.src, 0);
+  let off = 0, tSnap = -Infinity, first = null, nSegs = 0;
+  for(const g of s.snap){ if(g.src === take){ if(first == null){ tSnap = off - g.start; first = g; } nSegs++; } off += g.len; }
+  if(first == null){ info.placed = false; info.reason = 'Kulaklıklı kayıt montajın sesinde yok'; return null; }
+  for(const k of ks){ const x = p.recSync[k]; if(isObj(x)) x.applied = true; }   // older ones are not pending either (only the last take)
+  p.saveSoon();
+  const ms = p.sources.get(jInt(e.musicSrc, -1));
+  if(!ms || ms.len <= 0){ info.placed = false; info.reason = 'Müzik dosyası yok'; return null; }
+  const mStart = jInt(e.musicStart, 0), Dd = jInt(e.offsetSamples, 0);
+  for(const c of s.music) if(c.src === ms.id && c.srcStart === mStart){ info.placed = false; info.reason = 'Müzik zaten montajda'; return null; }
+  const q = tSnap + first.start;
+  let vc = null; for(const c of s.voice) if(c.srcStart <= q && q < c.srcStart + c.len){ vc = c; break; }
+  if(vc == null){ info.placed = false; info.reason = 'Kaydın sesi montajda kullanılmıyor'; return null; }
+  const vt0 = vc.pos + (tSnap - vc.srcStart);
+  const n = s.copy();
+  let shift = 0, pm = vt0 - Dd, srcStart = mStart;
+  const moveVoice = fresh && s.untouched();
+  if(pm < 0){ if(moveVoice) shift = -pm; else srcStart += -pm; pm = 0; }
+  if(moveVoice) n.voice = shiftedVoice(m, s, Array.isArray(e.parts) ? e.parts : null, tSnap, nSegs === 1 ? first : null, q, shift, p.sr);
+  const len = Math.min(ms.len - srcStart, BedOps.room(MtOps.box(n.music), pm));
+  if(len < jround(BED_PASTE_MIN_SEC * p.sr)){ info.placed = false; info.reason = 'Müzik izinde yer yok'; return null; }
+  const c = makeClip(m.nextId(), ms.id, jStr(e.musicName, 'Müzik'), ms.len, srcStart, pm, len, false, 0, 0, 0);
+  n.music = MtSt.sane([...n.music, c], false);
+  info.placed = true; info.music = c.id; info.voiceShift = shift;
+  return n;
+}
+/** Engine.shiftedVoice: untouched voice (one clip) -> shifted clips (before the take shift0, after each pause its own
+ *  offset difference; ≤ 1 ms differences ignored). An overlap shortens the previous clip's end. */
+function shiftedVoice(m, s, parts, tSnap, sg, segPos, shift0, sr){
+  const v = s.voice[0], L = s.snapLen, regs = [[0, shift0]];
+  if(parts && parts.length > 1 && sg){
+    const off0 = jInt((parts[0] || [])[1], 0), tol = Math.max(1, Math.trunc(sr / 1000));
+    for(let k = 1; k < parts.length; k++){
+      const pk = parts[k] || [], b = tSnap + jInt(pk[0], 0), sh = shift0 + (jInt(pk[1], 0) - off0);
+      if(b <= segPos || b >= segPos + sg.len) continue;
+      if(Math.abs(sh - regs[regs.length - 1][1]) <= tol) continue;
+      regs.push([b, sh]);
+    }
+  }
+  const out = []; let prevEnd = 0;
+  for(let k = 0; k < regs.length; k++){
+    const a = regs[k][0], sh = regs[k][1], b = k + 1 < regs.length ? regs[k + 1][0] : L, pos = a + sh;
+    if(pos < prevEnd && out.length){ const pc = out.pop(), nl = pos - pc.pos; if(nl > 0) out.push(mtVClip(pc.id, L, pc.srcStart, pc.pos, nl, 0, 0, 0)); }
+    if(b > a) out.push(mtVClip(k === 0 ? v.id : m.nextId(), L, a, Math.max(0, pos), b - a, 0, 0, 0));
+    prevEnd = Math.max(0, pos) + (b - a);
+  }
+  return MtSt.sane(out, true);
 }
 
 // keys during recording: Bluetooth pedal / keyboard (volume keys are not available to web pages)
@@ -2800,7 +3110,7 @@ const AX = window.AX = {
     saveSettings(); } catch(e){} },
   resetSettings: () => { const intro = !!settings.introDone; settings = Object.assign({}, DEF, {introDone:intro}); saveSettings(); return J(settings); },
   busy: () => busy,
-  version: () => "web 0.10.0",
+  version: () => "web 0.11.0",
   hasMic: () => MIC.granted,
   askMic: () => {
     ctx();
@@ -2927,16 +3237,17 @@ const AX = window.AX = {
   // ---- recording ----
   recPrepare: a => recStartImpl('insert', a, a, true),
   recStart: (mode, a, b) => recStartImpl(mode, a, b, false),
-  recGo: () => { if(rec){ rec.clipped = false; rec.testing = false; } },
+  recGo: () => { if(rec){ rec.clipped = false; rec.testing = false; if(cur) monBegin(rec, cur); if(MIC.stream) monMicReady(rec); } },
   recGain: d => { if(rec) rec.gainLin = undb(d); settings.inGain = d; saveSettings(); },
   recStop: () => { if(rec) finishRec(rec); stopPlay(); },
-  recPause: on => { if(rec) rec.paused = !!on; },
+  recPause: on => { if(rec){ const was = rec.paused; rec.paused = !!on; if(was !== rec.paused) monPause(rec, rec.paused); } },
   recState: () => {
     const r = rec; if(!r) return J({on:false});
     const free = Math.max(0, (storageEst.quota || 0) - (storageEst.usage || 0));
     return J({on:true, t:r.src.len, lvl:r.level, rms:r.rms, clip:r.clipped, paused:r.paused, pre:r.discard > 0 || r.alignFrame != null, started:r.started,
       blocks:r.src.nBlocks, srcMode: settings.src === 'voice' ? 'voice' : 'unprocessed', ext:false, fmt:'32-bit float',
-      room: r.roomLen > 0 && !r.roomDone, roomLen:r.roomLen, roomPos:r.roomFill, test:r.testing, gaps:r.gaps || 0, roomDb: r.roomDone ? r.roomDb : -999, free: free || 5e9, bytesPerSec: cur.sr * 4, low:false});
+      room: r.roomLen > 0 && !r.roomDone, roomLen:r.roomLen, roomPos:r.roomFill, test:r.testing, gaps:r.gaps || 0, roomDb: r.roomDone ? r.roomDb : -999, free: free || 5e9, bytesPerSec: cur.sr * 4, low:false,
+      ...(r.mon ? {mon:{active:r.mon.active, mode:r.mon.mode, stopped:r.mon.stopped && r.mon.stopped !== 'end' ? r.mon.stopped : null, musicPos: r.mon.play && actx ? r.mon.play.at(actx.currentTime) : r.mon.musicStart}} : {})});
   },
   recPeaks: from => {
     const r = rec; if(!r) return '';
@@ -3380,7 +3691,11 @@ const AX = window.AX = {
     let created = false;
     if(!p.montage){
       if(p.length() <= 0) return err('Önce ses kaydedin');
-      stopPlay(); p.montage = Montage.create(p); created = true; p.saveSoon();
+      stopPlay(); p.montage = Montage.create(p); created = true;
+      const info = {};
+      try { const n = placeSync(p, p.montage, p.montage.cur, true, info); if(n){ p.montage.cur = n; p.montage.dirty = true; } } catch(e){ console.error(e); }   // part of the set-up (no history step)
+      p.saveSoon();
+      const r = mtDone(p, Object.keys(info).length ? {created, sync: info} : {created}); kickResident(); return r;
     }
     const r = mtDone(p, {created}); kickResident(); return r;
   },
@@ -3460,7 +3775,11 @@ const AX = window.AX = {
             if(!s.untouched() && s.voice.length > 0) return J({ok:false, ask:true, error:'Ses izi düzenlenmiş'});
             mode = 'reset';
           }
-          n = mtVoiceUpdate(p, m, s, mode === 'keep'); label = 'Ses güncellendi'; break;
+          n = mtVoiceUpdate(p, m, s, mode === 'keep'); label = 'Ses güncellendi';
+          const info = {}, n2 = placeSync(p, m, n, false, info);   // 0.11.0: a take recorded with headphone music comes in aligned
+          if(n2) n = n2;
+          if(Object.keys(info).length) extra.sync = info;
+          break;
         }
         default: return err('Bilinmeyen montaj işlemi');
       }
@@ -3658,6 +3977,43 @@ const AX = window.AX = {
       const V = await D.loudness(cur.edl(), r[0], r[1], sr, 1, f => prog(0.9 + 0.1 * f));
       return {from:U.integrated, to: isFinite(V.integrated) ? V.integrated : -240, gainDb, limited:limit, tp:V.truePeak};
     }); },
+  // ---- 0.11.0: kayıtta kulaklıktan dinleme (docs/KOPRU-YENI.md "0.11.0"; web: music only, confirmation) ----
+  monState: () => J(monState()),
+  monSet: json => monSet(json),
+  /** opens the file picker (inside the click); job "monPick" follows ({result:{mon}}) */
+  monPickMusic: () => {
+    const p = cur; if(!p) return err('Proje açık değil');
+    if(busy || monLive()) return err('Şu an yapılamaz');
+    filePicker('audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg,.opus,.aif,.aiff,.caf', file => AX.monPickBlob(file),
+      () => emit('job', {op:'monPick', ok:false, cancelled:true}));
+    return J({ok:true});
+  },
+  /** web: a File -> mono source at the project rate (same decoder as the montage music), chosen for listening */
+  monPickBlob: file => {
+    const p = cur; if(!p) return err('Proje açık değil');
+    if(!file) return err('Dosya yok');
+    if(busy || monLive()) return err('Şu an yapılamaz');
+    if(!p.loaded || p.loading) return err('Proje yükleniyor');
+    setTimeout(() => emit('busy', {}), 0);
+    return startJob('monPick', 'Müzik içe aktarılıyor', async () => {
+      await prog(0.01);
+      const fin = await decodeMusicFile(p, file, prog);
+      if(cur !== p) throw new Error('Proje kapandı');
+      p.sources.set(fin.id, fin);
+      p.monMusic = {src: fin.id, name: file.name || 'Müzik', start: 0, montage: false};
+      p.saveSoon(); refreshStorage();
+      return {mon: monState()};
+    }, true);   // also on the level screen (the test take is running; the sheet is opened from the recording screen)
+  },
+  monUseMontageMusic: () => {
+    const p = cur, c = monMontageClip(p);
+    if(!c) return err('Montajda müzik yok');
+    if(monLive()) return err('Kayıt sürerken değiştirilemez');
+    p.monMusic = {src: c.src, name: c.name, start: c.srcStart, montage: true}; p.saveSoon();
+    return J(monState());
+  },
+  monClearMusic: () => { const p = cur; if(p && !monLive()){ p.monMusic = null; p.saveSoon(); } return J(monState()); },
+  monMeasure: () => monMeasure(),
   latencyTest: () => {
     if(rec || cal) return err('Kayıt sürerken ölçülemez');
     if(busy) return err('Bir işlem sürüyor');
@@ -3732,7 +4088,8 @@ const AX = window.AX = {
 // test hook (tools/wasm/webtest/bed.js): only with ?axtest=1 in the address
 try { if(/[?&]axtest=1(&|$)/.test(location.search)) AX.__t = {BedMix, BedOps, playReader: () => playReader(cur), cur: () => cur, axExp, player: () => player, sinHalfPi, bedMicro, bedSmooth, bedFromLegacy, bedFromJson, bedOut,
   legacyMusic: v => { if(v !== undefined) legacyMusic = !!v; return legacyMusic; }, Montage, MtSt, MtOps, MontageMix, segsHash, sha1hex, mtSha, mtVoiceKey, mtMasterKey,
-  mtReader: mode => mtReader(cur, mode), Source, Edl, seg, mtMeasureRun}; } catch(e){}
+  mtReader: mode => mtReader(cur, mode), Source, Edl, seg, mtMeasureRun,
+  ctx: () => ctx(), monTaps, monSes: () => monSes, monConfirmed: v => { if(v !== undefined) monConfirmed = !!v; return monConfirmed; }, placeSync, shiftedVoice, MIC}; } catch(e){}
 
 // =====================================================================================
 // boot: load the project index, then start the UI
