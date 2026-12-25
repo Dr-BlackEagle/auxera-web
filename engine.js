@@ -770,7 +770,7 @@ function playReader(p){
 // Empty UYELIK.site = no membership server yet: nothing is shown and nothing is contacted.
 const PREMIUM_ON = false;
 const UYELIK = {site:'', anahtar:''};
-const PREMIUM_FEATURES = ['teleprompter', 'bayrak', 'mastering', 'nefes', 'klik', 'altlik', 'kulaklik', 'mmse', 'wav32'], FX_PREMIUM = {eq:'mastering', comp:'mastering', deess:'mastering', dc:'mastering', chain:'mastering', declick:'klik'};
+const PREMIUM_FEATURES = ['teleprompter', 'bayrak', 'mastering', 'gurultu', 'nefes', 'klik', 'ugultu', 'spektral', 'kirpilma', 'hedef', 'gain', 'gerisayim', 'altlik', 'kulaklik', 'mmse', 'wav32'], FX_PREMIUM = {eq:'mastering', comp:'mastering', deess:'mastering', dc:'mastering', chain:'mastering', declick:'klik', noiseReduce:'gurultu', dehum:'ugultu', declip:'kirpilma'};
 const PREMIUM_TEST = (() => { try { return /[?&]premiumtest=1(&|$)/.test(location.search); } catch(e){ return false; } })();
 const lsGet = k => { try { return localStorage.getItem(k); } catch(e){ return null; } };
 const lsSet = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch(e){} };
@@ -843,6 +843,8 @@ const Premium = {
   locked: f => J({ok:false, premium:f, error:"Bu özellik Premium'a dahil"}),
 };
 Licence.read();
+/** input gain in dB; 0 while the Premium gain control is locked (the saved value is kept) */
+const recGain0 = () => Premium.has('gain') ? +settings.inGain || 0 : 0;
 
 // =====================================================================================
 // Project
@@ -2234,7 +2236,7 @@ function recStartImpl(mode, aD, bD, test){
   const s = p.newSource();
   p.recSrc = s.id; p.recA = a; p.recB = punch ? (b < 0 ? len : b) : a;
   const r = rec = {src:s, punch, insA:a, insB:p.recB, pre, discard:pre, testing:!!test, started:false, paused:false, clipped:false,
-    level:0, rms:0, alignFrame: pre > 0 ? Infinity : null, gainLin:undb(+settings.inGain || 0), curGain:undb(+settings.inGain || 0), lowCut: settings.lowCut !== false,
+    level:0, rms:0, alignFrame: pre > 0 ? Infinity : null, gainLin:undb(recGain0()), curGain:undb(recGain0()), lowCut: settings.lowCut !== false,
     hp1:biquadHP(80, p.sr), hp2:biquadHP(80, p.sr), lastFlush:performance.now(), error:null, done:false,
     roomLen:0, roomSkip:0, roomFill:0, roomBuf:null, roomDone:false, roomDb:-999, roomProfile:null};
   const room = settings.room || 'off';
@@ -2276,7 +2278,7 @@ async function finishRec(r){
   } else { p.sources.delete(r.src.id); deleteChunks(p.id, r.src.id); }
   await p.save();
   let auto = false;
-  if(!r.testing && n > p.sr / 5 && settings.autoNr && p.noise){
+  if(!r.testing && n > p.sr / 5 && settings.autoNr && Premium.has('gurultu') && p.noise){
     const res = nrJob('autoNR', r.insA, r.insA + n, +settings.autoNrDb || 10, settings.nrSens != null ? +settings.nrSens : 6, 'Gürültü azalt (otomatik)');
     auto = res.indexOf('"busy":true') >= 0;
   }
@@ -3303,7 +3305,7 @@ const AX = window.AX = {
   recPrepare: a => recStartImpl('insert', a, a, true),
   recStart: (mode, a, b) => recStartImpl(mode, a, b, false),
   recGo: () => { if(rec){ rec.clipped = false; rec.testing = false; if(cur) monBegin(rec, cur); if(MIC.stream) monMicReady(rec); } },
-  recGain: d => { if(rec) rec.gainLin = undb(d); settings.inGain = d; saveSettings(); },
+  recGain: d => { if(!Premium.has('gain')) return; if(rec) rec.gainLin = undb(d); settings.inGain = d; saveSettings(); },
   recStop: () => { if(rec) finishRec(rec); stopPlay(); },
   recPause: on => { if(rec){ const was = rec.paused; rec.paused = !!on; if(was !== rec.paused) monPause(rec, rec.paused); } },
   recState: () => {
@@ -3437,6 +3439,7 @@ const AX = window.AX = {
       return {a:x, b:y, auto};
     }); },
   noiseReduce: (a, b, redDb, sensDb, json) => {
+    if(!Premium.has('gurultu')) return Premium.locked('gurultu');
     if(!cur) return err('Proje açık değil'); if(!cur.noise) return err('Önce gürültü örneği alın');
     const r = fullIfEmpty(a, b), mm = nrMmse(parseJ(json));
     if(mm && !Premium.has('mmse')) return Premium.locked('mmse');
@@ -3513,7 +3516,7 @@ const AX = window.AX = {
     }); },
   humDetect: (a, b) => { if(!cur) return err('Proje açık değil'); const r = fullIfEmpty(a, b); const h = D.humDetect(cur.edl(), r[0], r[1], cur.sr);
     return J({ok:true, f0: Math.round(h[0] * 100) / 100, prom: Math.round(h[1] * 10) / 10}); },
-  dehum: (a, b, f0, harm, lowCut) => { if(!cur) return err('Proje açık değil'); const r = fullIfEmpty(a, b), sr = cur.sr;
+  dehum: (a, b, f0, harm, lowCut) => { if(!Premium.has('ugultu')) return Premium.locked('ugultu'); if(!cur) return err('Proje açık değil'); const r = fullIfEmpty(a, b), sr = cur.sr;
     return startJob('dehum', 'Uğultu gideriliyor', async () => {
       await replaceProcessed('Uğultu giderme', r[0], r[1], Math.floor(sr / 20), async (e, A, B, out) => {
         const d = harm > 0 ? new D.Dehum(sr, f0, harm, 3.0) : null;
@@ -3596,6 +3599,7 @@ const AX = window.AX = {
     });
   },
   declipScan: (a, b) => {
+    if(!Premium.has('kirpilma')) return Premium.locked('kirpilma');
     if(!cur) return err('Proje açık değil');
     if(!D.hasDeclip()) return err(DECLIP_MISSING);
     const r = fullIfEmpty(a, b), sr = cur.sr;
@@ -3605,7 +3609,7 @@ const AX = window.AX = {
       return fx.info;
     });
   },
-  declip: (a, b, level) => fxJob('declip', 'Kırpılmalar onarılıyor', 'Kırpılma onarımı', a, b, [{t:'declip', level: +level || 0}]),
+  declip: (a, b, level) => !Premium.has('kirpilma') ? Premium.locked('kirpilma') : fxJob('declip', 'Kırpılmalar onarılıyor', 'Kırpılma onarımı', a, b, [{t:'declip', level: +level || 0}]),
   hasDeclip: () => D.hasDeclip(),
   chain: (a, b, json) => {
     if(!Premium.has('mastering')) return Premium.locked('mastering');
@@ -4019,6 +4023,7 @@ const AX = window.AX = {
   },
   // ---- storage ----
   spectralRepair: (aD, bD, f0, f1, mode, dbv) => {
+    if(!Premium.has('spektral')) return Premium.locked('spektral');
     if(!cur) return err('Proje açık değil');
     const r = range(aD, bD), sr = cur.sr;
     if(r[1] <= r[0]) return err('Spektrumda onarılacak bölgeyi seçin');

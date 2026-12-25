@@ -1226,8 +1226,15 @@ const PREMIUM_FEATURES = {
   teleprompter:'Teleprompter',
   bayrak:'Hata bayrakları',
   mastering:'Mastering: zincirler, EQ, dinamik, sert S, LUFS, DC ofset',
+  gurultu:'Gürültü azaltma',
   nefes:'Nefes temizleme',
   klik:'Ağız sesi ve klik temizleme',
+  ugultu:'Uğultu giderme',
+  spektral:'Spektral onarım',
+  kirpilma:'Kırpılma onarımı',
+  hedef:'Hedef tepe göstergesi (−9 … −6 dB)',
+  gain:'Kayıttan önce gain ayarı',
+  gerisayim:'Kayıttan önce geri sayım',
   altlik:'Müzik ekleme (Montaj)',
   kulaklik:'Kayıtta kulaklıktan dinleme',
   mmse:'Müzikal gürültüyü azaltma (MMSE)',
@@ -1269,7 +1276,7 @@ function premiumSheet(f){
   }
   openSheet('Premium', `<div class="pbox">${ic('star')}<div>${name ? `<b>${esc(name)}</b><br>Bu özellik Premium’da.` : '<b>Auxera Premium</b><br>Teleprompter, müzik ve ileri araçlar.'}</div></div>
     <ul class="pfeat">${Object.values(PREMIUM_FEATURES).map(x=>`<li>${ic('check')}<span>${esc(x)}</span></li>`).join('')}</ul>
-    <div class="hint">Kayıt, düzenleme, gürültü ve uğultu temizleme, WAV ve MP3 dışa aktarma ücretsizdir. Müzik eklediğiniz eski projeler açılır, çalar ve dışa aktarılır.</div>
+    <div class="hint">Kayıt, düzenleme, Onar, normalleştirme, WAV ve MP3 dışa aktarma ücretsizdir. Müzik eklediğiniz eski projeler açılır, çalar ve dışa aktarılır.</div>
     <div class="btns"><button class="btn pri" id="pmGo">Planları gör</button></div>
     <div class="row"><label for="pmKod">Etkinleştirme kodu</label></div>
     <div class="pkod"><input class="field" id="pmKod" maxlength="14" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXXX-XXXXX"><button class="btn" id="pmAct">Etkinleştir</button></div>
@@ -1542,14 +1549,14 @@ const TOOLS = {
     {id:'script', l:'Metin', i:'text', need:'', acc:1, prem:'teleprompter', fn:()=>sheetScript()},
   ],
   clean:[
-    {id:'noise', l:'Gürültü', i:'noise', need:'audio', acc:1, fn:()=>sheetNoise()},
+    {id:'noise', l:'Gürültü', i:'noise', need:'audio', acc:1, prem:'gurultu', fn:()=>sheetNoise()},
     {id:'breath', l:'Nefes', i:'breath', need:'audio', acc:1, prem:'nefes', fn:()=>sheetBreath()},
     {id:'heal', l:'Onar', i:'heal', need:'audio', acc:1, fn:()=>doHeal()},
     {id:'mute', l:'Sustur', i:'mute', need:'sel', acc:1, fn:()=>edit('mute')},
     {id:'click', l:'Ağız/klik', i:'click', need:'audio', acc:1, prem:'klik', fn:()=>sheetClick()},
-    {id:'hum', l:'Uğultu', i:'hum', need:'audio', acc:1, fn:()=>sheetHum()},
-    {id:'spot', l:'Spektral onar', i:'spot', need:'audio', acc:1, fn:()=>sheetSpot()},
-    {id:'declip', l:'Kırpılma onar', i:'declip', need:'audio', acc:1, fn:()=>sheetDeclip()},
+    {id:'hum', l:'Uğultu', i:'hum', need:'audio', acc:1, prem:'ugultu', fn:()=>sheetHum()},
+    {id:'spot', l:'Spektral onar', i:'spot', need:'audio', acc:1, prem:'spektral', fn:()=>sheetSpot()},
+    {id:'declip', l:'Kırpılma onar', i:'declip', need:'audio', acc:1, prem:'kirpilma', fn:()=>sheetDeclip()},
   ],
   level:[
     {id:'norm', l:'Normalleştir', i:'norm', need:'audio', acc:1, fn:()=>sheetNorm()},
@@ -2145,7 +2152,7 @@ function meterDraw(p, m){
 }
 const DB_LEVELS = [0,-1,-2,-3,-4,-5,-6,-7,-8,-9,-10,-12,-15,-18,-21,-24,-30,-36,-42,-48,-54,-60];
 function bandRange(){
-  const b = S.settings.band; if(!b || b==='off') return null;
+  const b = S.settings.band; if(!b || b==='off' || Premium.locked('hedef')) return null;
   const v = String(b).split(',').map(Number); if(v.length<2 || v.some(isNaN)) return null;
   return [Math.min(v[0],v[1]), Math.max(v[0],v[1])];
 }
@@ -2274,19 +2281,22 @@ function withMic(fn){
   S.permCb = granted=>{ if(granted) fn(); else toast('Kayıt için mikrofon izni gerekli', 3500); };
   AX.askMic();
 }
+/** Seviye ekranı ve geri sayım; Premium kilitliyse ikisi de yok, ayar saklanır. */
+const prepOn = ()=>S.settings.prep!==false && !Premium.locked('gain');
+const cdSec = ()=>Premium.locked('gerisayim') ? 0 : +(S.settings.countdown||0);
 function startRecord(mode){
   if(S.len===0) mode='insert';
   stopPlay();
   withMic(()=>{
-    const cd = +(S.settings.countdown||0);
-    const prep = mode==='insert' && S.settings.prep!==false;
+    const cd = cdSec();
+    const prep = mode==='insert' && prepOn();
     const go = ()=>beginRecord(mode);
     if(cd>0 && mode==='insert' && !prep) countdown(cd, go); else go();
   });
 }
 function goLive(){
   if(!rec || !rec.test) return;
-  const cd = +(S.settings.countdown||0);
+  const cd = cdSec();
   const go = ()=>{ if(!rec) return; AX.recGo(); rec.test = false; rec.m = newMeter(); $('recov').classList.remove('ready'); $('rvPauseIc').setAttribute('href','#i-pause'); if(Mon.sheet) monSheet(); if(rec.liveNote!=null) $('rvNote').textContent = rec.liveNote; };
   if(cd>0) countdown(cd, go); else go();
 }
@@ -2303,7 +2313,7 @@ function beginRecord(mode){
   let a, b;
   if(mode==='punch'){ a = s? s.a : S.cursor; b = s? s.b : -1; }
   else { a = S.cursor; b = a; }
-  const prep = mode==='insert' && S.settings.prep!==false;
+  const prep = mode==='insert' && prepOn();
   const r = J(prep ? AX.recPrepare(a) : AX.recStart(mode, a, b));
   if(!r || r.ok===false){ toast((r&&r.error)||'Kayıt başlatılamadı', 3500); return; }
   rec = {mode, a:r.a, pre:r.pre||0, blocks:[], from:0, m:newMeter(), paused:false, lastBlocks:0, test:prep, marks:0, markAt:[]};
@@ -2937,7 +2947,7 @@ function doHeal(){
     $('hOk').onclick = closeSheet; return;
   }
   stopPlay();
-  if(S.spec && S.fsel) runJob(AX.spectralRepair(s.a, s.b, S.fsel.lo, S.fsel.hi, 'repair', 0));
+  if(S.spec && S.fsel){ if(!Premium.gate('spektral')) runJob(AX.spectralRepair(s.a, s.b, S.fsel.lo, S.fsel.hi, 'repair', 0)); }
   else runJob(AX.heal(s.a, s.b));
 }
 
@@ -3801,14 +3811,14 @@ function openSettings(keepTab){
     <div id="setB">
     <div class="set-sec">Kayıt</div>
     ${row('Giriş cihazı', 'USB mikrofon takınca Ayarlar’ı yeniden açın.', `<select class="field" id="sDev">${(()=>{const dv=devs.some(x=>x.id==st.dev)?st.dev:0; return opt(0,'Otomatik',dv)+devs.map(d=>opt(d.id, d.kind+(d.name?' · '+d.name:''), dv)).join('');})()}</select>`)}
-    ${row('Kayıttan önce seviye ekranı', 'Gain’i ayarlayıp sonra başlarsınız.', sw('sPrep', st.prep!==false))}
-    ${row('Hedef tepe aralığı', 'Dalgada ve ölçerde sarı bant.', `<select class="field" id="sBand">${opt('off','Kapalı',st.band)}${opt('-12,-6','−12 … −6 dB',st.band)}${opt('-9,-6','−9 … −6 dB',st.band||'-9,-6')}${opt('-6,-3','−6 … −3 dB',st.band)}</select>`)}
-    ${row('Geri sayım', '', `<select class="field" id="sCd">${opt(0,'Yok',st.countdown)}${opt(3,'3 sn',st.countdown)}${opt(5,'5 sn',st.countdown)}</select>`)}
+    ${row('Kayıttan önce seviye ekranı'+Premium.tag('gain', 1), 'Gain’i ayarlayıp sonra başlarsınız.', sw('sPrep', prepOn()))}
+    ${row('Hedef tepe aralığı'+Premium.tag('hedef', 1), 'Dalgada ve ölçerde sarı bant.', `<select class="field" id="sBand">${Premium.locked('hedef') ? '<option value="off" selected>Kapalı</option>' : opt('off','Kapalı',st.band)}${[['-12,-6','−12 … −6 dB'],['-9,-6','−9 … −6 dB'],['-6,-3','−6 … −3 dB']].map(([v,l])=>opt(v, l, Premium.locked('hedef') ? 'off' : st.band||'-9,-6')).join('')}</select>`)}
+    ${row('Geri sayım'+Premium.tag('gerisayim', 1), '', `<select class="field" id="sCd">${opt(0,'Yok',cdSec())}${opt(3,'3 sn',cdSec())}${opt(5,'5 sn',cdSec())}</select>`)}
     ${row('Alçak kesim (80 Hz)', 'Masa titreşimi ve gürlemeyi keser.', sw('sLow', st.lowCut!==false))}
     ${DESKTOP ? '' : row('Uçak modu hatırlatması', 'Ana ekranda gösterilir.', sw('sTip', !st.tipHide))}
     <div class="set-sec">Gürültü</div>
     ${row('Kayıttan önce ortam sesi', '3 sn sessiz durun; gürültü örneği olur, kayda girmez.', `<select class="field" id="sRoom">${opt('off','Kapalı',st.room)}${opt('first','Projede ilk kayıtta',st.room)}${opt('each','Her kayıttan önce',st.room)}</select>`)}
-    ${row('Kayıttan sonra otomatik temizle', 'Geri al ile ham kayda dönülür.', sw('sAuto', !!st.autoNr))}
+    ${row('Kayıttan sonra otomatik temizle'+Premium.tag('gurultu', 1), 'Geri al ile ham kayda dönülür.', sw('sAuto', !!st.autoNr && !Premium.locked('gurultu')))}
     <div class="set-sec">Ekran</div>
     ${row('Ekran yönü', '', `<select class="field" id="sOr">${opt('auto','Otomatik',st.orient)}${opt('portrait','Dikey',st.orient)}${opt('landscape','Yatay',st.orient)}</select>`)}
     ${row('Ekranı açık tut', '', sw('sKeep', st.keepScreen!==false))}
@@ -3846,7 +3856,7 @@ function openSettings(keepTab){
   $('sRes').onchange = e=>save({res:e.target.value});
   $('sCh').onchange = e=>save({ch:e.target.value});
   $('sDev').onchange = e=>save({dev:+e.target.value});
-  $('sCd').onchange = e=>save({countdown:+e.target.value});
+  $('sCd').onchange = e=>Premium.gate('gerisayim') || save({countdown:+e.target.value});
   $('sPre').onchange = e=>save({preroll:+e.target.value});
   $('sLat').onclick = ()=>latMeasure();
   if($('sEng')) $('sEng').onchange = e=>{ save({engine:e.target.value}); loadSettings(); $('sLatInfo').textContent = latInfo(S.settings); };
@@ -3854,10 +3864,10 @@ function openSettings(keepTab){
   if($('sExc')) $('sExc').onclick = e=>{ const on = !e.currentTarget.classList.contains('on'); e.currentTarget.classList.toggle('on', on); save({exclusive:on}); };
   $('sOr').onchange = e=>save({orient:e.target.value});
   $('sRoom').onchange = e=>save({room:e.target.value});
-  $('sPrep').onclick = e=>{ const on = !e.currentTarget.classList.contains('on'); e.currentTarget.classList.toggle('on', on); save({prep:on}); };
-  $('sBand').onchange = e=>{ save({band:e.target.value}); if(S.screen==='editor') draw(); };
+  $('sPrep').onclick = e=>{ if(Premium.gate('gain')) return; const on = !e.currentTarget.classList.contains('on'); e.currentTarget.classList.toggle('on', on); save({prep:on}); };
+  $('sBand').onchange = e=>{ if(Premium.gate('hedef')) return; save({band:e.target.value}); if(S.screen==='editor') draw(); };
   $('sAutoDb').onchange = e=>save({autoNrDb:+e.target.value});
-  $('sAuto').onclick = e=>{ const on = !e.currentTarget.classList.contains('on'); e.currentTarget.classList.toggle('on', on); save({autoNr:on}); if(on && (S.settings.room||'off')==='off' && !(S.st && S.st.noise)) toast('Otomatik temizlik için gürültü örneği gerekir. “Kayıttan önce ortam sesi”ni açın ya da Temizle › Gürültü ile örnek alın.', 4800); };
+  $('sAuto').onclick = e=>{ if(Premium.gate('gurultu')) return; const on = !e.currentTarget.classList.contains('on'); e.currentTarget.classList.toggle('on', on); save({autoNr:on}); if(on && (S.settings.room||'off')==='off' && !(S.st && S.st.noise)) toast('Otomatik temizlik için gürültü örneği gerekir. “Kayıttan önce ortam sesi”ni açın ya da Temizle › Gürültü ile örnek alın.', 4800); };
   $('sReset').onclick = ()=>confirmDialog('Ayarlar sıfırlansın mı?', 'Kayıt, gürültü ve ekran ayarları ilk hâline döner. Kayıtlarınız, kendi hazır ayarlarınız ve zincirleriniz etkilenmez.', 'Sıfırla', ()=>{ const keep = {}; ['fxUser','fxChains'].forEach(k=>{ if(S.settings[k]) keep[k] = S.settings[k]; }); S.settings = J(AX.resetSettings()) || {}; if(Object.keys(keep).length){ AX.setSettings(JSON.stringify(keep)); Object.assign(S.settings, keep); } closeSheet(); setTimeout(()=>openSettings(true), 250); toast('Ayarlar varsayılana döndü'); });
   $('sLow').onclick = e=>{ const on = !e.currentTarget.classList.contains('on'); e.currentTarget.classList.toggle('on', on); save({lowCut:on}); };
   $('sSnap').onclick = e=>{ const on = !e.currentTarget.classList.contains('on'); e.currentTarget.classList.toggle('on', on); save({zeroSnap:on}); };
