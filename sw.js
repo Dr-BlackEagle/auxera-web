@@ -2,7 +2,7 @@
 // Uygulama dosyaları sürüme bağlı bir önbellekte tutulur ve her zaman bu tutarlı kopyadan verilir.
 // YENİ SÜRÜM YAYINLARKEN VERSION'ı DEĞİŞTİRİN: tarayıcı sw.js'nin değiştiğini görür, yeni dosyaları indirir,
 // sayfa "Yeni sürüm hazır" der; kullanıcı yenileyince eski önbellek silinir.
-const VERSION = '0.12.0-web.2';
+const VERSION = '0.12.0-web.3';
 const CACHE = 'auxera-' + VERSION;
 const ASSETS = [
   './', 'index.html', 'engine.js', 'dsp.js', 'axcore.js', 'opfs-worker.js',

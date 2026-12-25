@@ -1225,9 +1225,9 @@ function loadSettings(){ S.settings = J(AX.settings()) || {}; }
 const PREMIUM_FEATURES = {
   teleprompter:'Teleprompter',
   bayrak:'Hata bayrakları',
-  eq:'EQ',
-  dinamik:'Dinamik (kompresör, expander)',
-  zincir:'Hazır zincirler ve kendi zinciriniz',
+  mastering:'Mastering: zincirler, EQ, dinamik, sert S, LUFS, DC ofset',
+  nefes:'Nefes temizleme',
+  klik:'Ağız sesi ve klik temizleme',
   altlik:'Müzik ekleme (Montaj)',
   kulaklik:'Kayıtta kulaklıktan dinleme',
   mmse:'Müzikal gürültüyü azaltma (MMSE)',
@@ -1269,7 +1269,7 @@ function premiumSheet(f){
   }
   openSheet('Premium', `<div class="pbox">${ic('star')}<div>${name ? `<b>${esc(name)}</b><br>Bu özellik Premium’da.` : '<b>Auxera Premium</b><br>Teleprompter, müzik ve ileri araçlar.'}</div></div>
     <ul class="pfeat">${Object.values(PREMIUM_FEATURES).map(x=>`<li>${ic('check')}<span>${esc(x)}</span></li>`).join('')}</ul>
-    <div class="hint">Kayıt, düzenleme, temizleme, WAV ve MP3 dışa aktarma ücretsizdir. Müzik eklediğiniz eski projeler açılır, çalar ve dışa aktarılır.</div>
+    <div class="hint">Kayıt, düzenleme, gürültü ve uğultu temizleme, WAV ve MP3 dışa aktarma ücretsizdir. Müzik eklediğiniz eski projeler açılır, çalar ve dışa aktarılır.</div>
     <div class="btns"><button class="btn pri" id="pmGo">Planları gör</button></div>
     <div class="row"><label for="pmKod">Etkinleştirme kodu</label></div>
     <div class="pkod"><input class="field" id="pmKod" maxlength="14" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXXX-XXXXX"><button class="btn" id="pmAct">Etkinleştir</button></div>
@@ -1543,10 +1543,10 @@ const TOOLS = {
   ],
   clean:[
     {id:'noise', l:'Gürültü', i:'noise', need:'audio', acc:1, fn:()=>sheetNoise()},
-    {id:'breath', l:'Nefes', i:'breath', need:'audio', acc:1, fn:()=>sheetBreath()},
+    {id:'breath', l:'Nefes', i:'breath', need:'audio', acc:1, prem:'nefes', fn:()=>sheetBreath()},
     {id:'heal', l:'Onar', i:'heal', need:'audio', acc:1, fn:()=>doHeal()},
     {id:'mute', l:'Sustur', i:'mute', need:'sel', acc:1, fn:()=>edit('mute')},
-    {id:'click', l:'Ağız/klik', i:'click', need:'audio', acc:1, fn:()=>sheetClick()},
+    {id:'click', l:'Ağız/klik', i:'click', need:'audio', acc:1, prem:'klik', fn:()=>sheetClick()},
     {id:'hum', l:'Uğultu', i:'hum', need:'audio', acc:1, fn:()=>sheetHum()},
     {id:'spot', l:'Spektral onar', i:'spot', need:'audio', acc:1, fn:()=>sheetSpot()},
     {id:'declip', l:'Kırpılma onar', i:'declip', need:'audio', acc:1, fn:()=>sheetDeclip()},
@@ -1559,12 +1559,12 @@ const TOOLS = {
     {id:'meter', l:'Analiz', i:'meter', need:'audio', acc:1, fn:()=>doAnalyze()},
   ],
   master:[
-    {id:'chain', l:'Zincir', i:'chain', need:'audio', acc:1, prem:'zincir', fn:()=>sheetChain()},
-    {id:'eq', l:'EQ', i:'eq', need:'audio', acc:1, prem:'eq', fn:()=>sheetEq()},
-    {id:'dyn', l:'Dinamik', i:'dyn', need:'audio', acc:1, prem:'dinamik', fn:()=>sheetDyn()},
-    {id:'deess', l:'Sert S', i:'deess', need:'audio', acc:1, fn:()=>sheetDeess()},
-    {id:'loud', l:'LUFS', i:'lufs', need:'audio', acc:1, fn:()=>sheetLoud()},
-    {id:'dc', l:'DC ofset', i:'dc', need:'audio', acc:1, fn:()=>sheetDc()},
+    {id:'chain', l:'Zincir', i:'chain', need:'audio', acc:1, prem:'mastering', fn:()=>sheetChain()},
+    {id:'eq', l:'EQ', i:'eq', need:'audio', acc:1, prem:'mastering', fn:()=>sheetEq()},
+    {id:'dyn', l:'Dinamik', i:'dyn', need:'audio', acc:1, prem:'mastering', fn:()=>sheetDyn()},
+    {id:'deess', l:'Sert S', i:'deess', need:'audio', acc:1, prem:'mastering', fn:()=>sheetDeess()},
+    {id:'loud', l:'LUFS', i:'lufs', need:'audio', acc:1, prem:'mastering', fn:()=>sheetLoud()},
+    {id:'dc', l:'DC ofset', i:'dc', need:'audio', acc:1, prem:'mastering', fn:()=>sheetDc()},
     {id:'mtfit', l:'Müziğe oturt', i:'music', need:'audio', acc:1, avail:()=>MT_API, fn:()=>mtOpen()},
   ]
 };
@@ -3108,7 +3108,7 @@ function doAnalyze(){
       ${r.lufs!=null ? '<div class="hint">LUFS hedefleri: podcast −16 (mono −19), akış −14, TV/radyo −23. Gerçek tepe, dijital tepeler arasındaki aşımı da içerir; en fazla −1 dBTP önerilir.</div>' : ''}
       <div class="btns"><button class="btn" id="anNorm">Normalleştir…</button>${r.lufs!=null?'<button class="btn" id="anLoud">LUFS eşitle…</button>':''}<button class="btn pri" id="anOk">Tamam</button></div>`);
     $('anOk').onclick = closeSheet; $('anNorm').onclick = ()=>{ closeSheet(); setTimeout(sheetNorm, 250); };
-    if($('anLoud')) $('anLoud').onclick = ()=>{ closeSheet(); setTimeout(sheetLoud, 250); };
+    if($('anLoud')) $('anLoud').onclick = ()=>{ if(Premium.gate('mastering')) return; closeSheet(); setTimeout(sheetLoud, 250); };
   });
 }
 
@@ -3533,7 +3533,7 @@ function sheetChain(){
       <div class="sn"><b>${i+1}. ${esc(CHAIN_STEPS[st.t].n)}</b><small>${esc(stepSummary(st))}</small><div class="sopts">${stepOptions(st, i)}</div></div>
       <button class="mv" data-up="${i}" ${i===0?'disabled':''} aria-label="Yukarı">${ic('up')}</button><button class="mv" data-dn="${i}" ${i===C.steps.length-1?'disabled':''} aria-label="Aşağı">${ic('down')}</button><button class="mv" data-rm="${i}" aria-label="Kaldır">${ic('x')}</button>
     </div>`).join('')}</div>
-    <div class="btns" style="margin-top:8px"><button class="btn" id="chAdd">${ic('plus')}Adım ekle</button><button class="btn" id="chSave">${ic('save')}${C.builtin||C.dirty?'Farklı kaydet':'Kaydet'}${Premium.tag('zincir', 1)}</button>${C.builtin?'':`<button class="btn dan" id="chDel" aria-label="Zinciri sil">${ic('trash')}</button>`}</div>
+    <div class="btns" style="margin-top:8px"><button class="btn" id="chAdd">${ic('plus')}Adım ekle</button><button class="btn" id="chSave">${ic('save')}${C.builtin||C.dirty?'Farklı kaydet':'Kaydet'}${Premium.tag('mastering', 1)}</button>${C.builtin?'':`<button class="btn dan" id="chDel" aria-label="Zinciri sil">${ic('trash')}</button>`}</div>
     <div class="btns"><button class="btn" id="chPrev">${ic('headset')}Dinle</button><button class="btn pri" id="chApply">Zinciri uygula</button></div>
     <div class="hint">Dinle, seçimin (yoksa kaydın) ilk 8 saniyesini işler; seviye adımları o 8 saniyeye göre hesaplanır, uygulamada ise tüm hedefe göre.</div>`);
   const edited = ()=>{ C.dirty = true; sheetChain(); };
@@ -3551,7 +3551,7 @@ function sheetChain(){
   box.querySelectorAll('.sopt').forEach(s=>s.onchange = ()=>{ const st = C.steps[+s.dataset.i], k = s.dataset.k; st[k] = k==='pre' ? s.value : +s.value; edited(); });
   $('chAdd').onclick = ()=>popMenu($('chAdd'), Object.keys(CHAIN_STEPS).map(t=>({label:CHAIN_STEPS[t].n, icon:'plus', fn:()=>{ C.steps.push(Object.assign({t, on:true}, CHAIN_STEPS[t].d())); edited(); }})));
   $('chSave').onclick = ()=>{
-    if(Premium.gate('zincir')) return;
+    if(Premium.gate('mastering')) return;
     const store = n=>{ const list = fxCopy(userChains()); const ex = list.find(c=>c.n===n);
       const id = ex ? ex.id : 'c'+Date.now().toString(36);
       const item = {id, n, steps:fxCopy(C.steps)}; if(ex) Object.assign(ex, item); else list.push(item);
@@ -4392,7 +4392,7 @@ function mtSheetFx(){
     <div class="chips" id="mfChains">${allChains().map(c=>`<button class="chip" data-id="${esc(c.id)}">${esc(c.n)}</button>`).join('')}</div>
     <div id="mfRows">${types.map(t=>{ const f = fx.find(x=>x.t===t), on = !!f && f.on!==false;
       return `<div class="fxrow ${on?'':'off'}" data-t="${t}"><label><b>${FX_KINDS[t]}</b><small>${f ? (on ? '' : 'kapalı · ')+esc(fxSummary(f)) : 'eklenmedi'}</small></label><button class="btn" data-edit="${t}">Ayarla</button><button class="switch ${on?'on':''}" data-on="${t}" aria-pressed="${on}" aria-label="${FX_KINDS[t]} açık"></button></div>`; }).join('')}</div>
-    <div class="btns"><button class="btn" id="mfSave">${ic('save')}Zincir olarak kaydet${Premium.tag('zincir', 1)}</button><button class="btn pri" id="mfPlay">${ic('play')}Dinle</button></div>`);
+    <div class="btns"><button class="btn" id="mfSave">${ic('save')}Zincir olarak kaydet${Premium.tag('mastering', 1)}</button><button class="btn pri" id="mfPlay">${ic('play')}Dinle</button></div>`);
   $('mfChains').onclick = e=>{ const b = e.target.closest('.chip'); if(!b) return; const c = allChains().find(x=>x.id===b.dataset.id); if(c) mtApplyChain(c); };
   $('mfRows').onclick = e=>{ const b = e.target.closest('button'); if(!b) return;
     if(b.dataset.on){ const t = b.dataset.on, cur = mtFx().map(x=>Object.assign({}, x)), f = cur.find(x=>x.t===t);
@@ -4401,7 +4401,7 @@ function mtSheetFx(){
     if(b.dataset.edit) mtEditFx(b.dataset.edit);
   };
   $('mfSave').onclick = ()=>{
-    if(Premium.gate('zincir')) return;
+    if(Premium.gate('mastering')) return;
     const fx = mtFx(); if(!fx.length){ toast('Kaydedilecek efekt yok'); return; }
     nameDialog('Zinciri kaydet', '', n=>{ const list = fxCopy(userChains()), ex = list.find(c=>c.n===n), id = ex ? ex.id : 'c'+Date.now().toString(36);
       const steps = fx.map(f=>{ if(f.t==='lufs') return {t:'lufs', on:f.on!==false, target:f.target, ceil:-1}; const v = Object.assign({}, f); delete v.t; delete v.on; return {t:f.t, on:f.on!==false, v}; });

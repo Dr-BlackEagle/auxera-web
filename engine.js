@@ -770,7 +770,7 @@ function playReader(p){
 // Empty UYELIK.site = no membership server yet: nothing is shown and nothing is contacted.
 const PREMIUM_ON = false;
 const UYELIK = {site:'', anahtar:''};
-const PREMIUM_FEATURES = ['teleprompter', 'bayrak', 'eq', 'dinamik', 'zincir', 'altlik', 'kulaklik', 'mmse', 'wav32'], FX_PREMIUM = {eq:'eq', comp:'dinamik', chain:'zincir'};
+const PREMIUM_FEATURES = ['teleprompter', 'bayrak', 'mastering', 'nefes', 'klik', 'altlik', 'kulaklik', 'mmse', 'wav32'], FX_PREMIUM = {eq:'mastering', comp:'mastering', deess:'mastering', dc:'mastering', chain:'mastering', declick:'klik'};
 const PREMIUM_TEST = (() => { try { return /[?&]premiumtest=1(&|$)/.test(location.search); } catch(e){ return false; } })();
 const lsGet = k => { try { return localStorage.getItem(k); } catch(e){ return null; } };
 const lsSet = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch(e){} };
@@ -3169,7 +3169,7 @@ let specLatest = 0;
 const AX = window.AX = {
   // ---- settings / platform ----
   settings: () => J(settings),
-  setSettings: j => { try { const o = JSON.parse(j); if('fxChains' in o && !Premium.has('zincir')) delete o.fxChains; Object.assign(settings, o);
+  setSettings: j => { try { const o = JSON.parse(j); if('fxChains' in o && !Premium.has('mastering')) delete o.fxChains; Object.assign(settings, o);
     if('dev' in o){ const d = MIC.devs[(+o.dev || 0) - 1]; settings.devId = d ? d.deviceId : ''; }
     if('ch' in o && MIC.node && MIC.node.port) MIC.node.port.postMessage({ch: settings.ch || 'mix'});
     saveSettings(); } catch(e){} },
@@ -3442,7 +3442,7 @@ const AX = window.AX = {
     if(mm && !Premium.has('mmse')) return Premium.locked('mmse');
     return nrJob('noiseReduce', r[0], r[1], redDb, sensDb, 'Gürültü azalt ' + Math.round(redDb) + ' dB' + (mm ? ' (müzikal gürültü azaltılmış)' : ''), mm);
   },
-  breathDetect: (a, b, sens) => { if(!cur) return err('Proje açık değil'); const r = fullIfEmpty(a, b);
+  breathDetect: (a, b, sens) => { if(!Premium.has('nefes')) return Premium.locked('nefes'); if(!cur) return err('Proje açık değil'); const r = fullIfEmpty(a, b);
     return startJob('breathDetect', 'Nefesler aranıyor', async () => {
       const out = [], ed = cur.edl();
       // whole-range statistics matter, so detect in one pass over the range; yield before/after
@@ -3453,6 +3453,7 @@ const AX = window.AX = {
       return out;
     }); },
   breathApply: (regionsJson, dbv) => {
+    if(!Premium.has('nefes')) return Premium.locked('nefes');
     const g = guard(); if(g) return err(g);
     let a; try { a = JSON.parse(regionsJson); } catch(e){ return err('Geçersiz bölge listesi'); }
     const l = []; for(let i = 0; i + 1 < a.length; i += 2) l.push([Math.floor(a[i]), Math.floor(a[i + 1])]);
@@ -3496,7 +3497,7 @@ const AX = window.AX = {
       return {fixed:1, mode:'spectral'};
     });
   },
-  declick: (a, b, sens) => { if(!cur) return err('Proje açık değil'); const r = fullIfEmpty(a, b), sr = cur.sr;
+  declick: (a, b, sens) => { if(!Premium.has('klik')) return Premium.locked('klik'); if(!cur) return err('Proje açık değil'); const r = fullIfEmpty(a, b), sr = cur.sr;
     return startJob('declick', 'Klikler temizleniyor', async () => {
       let fixed = 0;
       await replaceProcessed('Klik temizle', r[0], r[1], Math.floor(sr / 20), async (e, A, B, out) => {
@@ -3573,11 +3574,12 @@ const AX = window.AX = {
       return J({ok:true, sr, f: Array.from(fr, v => Math.round(v * 10) / 10), db: Array.from(d, v => Math.round(v * 100) / 100)});
     } catch(e){ return err(e && e.message || String(e)); }
   },
-  eq: (a, b, json) => { if(!Premium.has('eq')) return Premium.locked('eq'); const st = parseJ(json); st.t = 'eq'; try { flatBands(st.bands); } catch(e){ return err(e.message); } return fxJob('eq', 'EQ uygulanıyor', 'EQ', a, b, [st]); },
-  comp: (a, b, json) => { if(!Premium.has('dinamik')) return Premium.locked('dinamik'); const st = parseJ(json); st.t = 'comp'; const ratio = dflt(st.ratio, 2);
+  eq: (a, b, json) => { if(!Premium.has('mastering')) return Premium.locked('mastering'); const st = parseJ(json); st.t = 'eq'; try { flatBands(st.bands); } catch(e){ return err(e.message); } return fxJob('eq', 'EQ uygulanıyor', 'EQ', a, b, [st]); },
+  comp: (a, b, json) => { if(!Premium.has('mastering')) return Premium.locked('mastering'); const st = parseJ(json); st.t = 'comp'; const ratio = dflt(st.ratio, 2);
     return fxJob('comp', 'Dinamik işleniyor', ratio > 1.001 ? 'Dinamik ' + ratio.toFixed(1).replace('.', ',') + ':1' : 'Dinamik (expander)', a, b, [st]); },
-  deess: (a, b, json) => { const st = parseJ(json); st.t = 'deess'; return fxJob('deess', 'Sert S azaltılıyor', 'Sert S azaltma', a, b, [st]); },
+  deess: (a, b, json) => { if(!Premium.has('mastering')) return Premium.locked('mastering'); const st = parseJ(json); st.t = 'deess'; return fxJob('deess', 'Sert S azaltılıyor', 'Sert S azaltma', a, b, [st]); },
   dcOffset: (a, b) => {
+    if(!Premium.has('mastering')) return Premium.locked('mastering');
     if(!cur) return err('Proje açık değil');
     const r = fullIfEmpty(a, b); if(r[1] <= r[0]) return err('İşlenecek ses yok');
     const sr = cur.sr;
@@ -3606,7 +3608,7 @@ const AX = window.AX = {
   declip: (a, b, level) => fxJob('declip', 'Kırpılmalar onarılıyor', 'Kırpılma onarımı', a, b, [{t:'declip', level: +level || 0}]),
   hasDeclip: () => D.hasDeclip(),
   chain: (a, b, json) => {
-    if(!Premium.has('zincir')) return Premium.locked('zincir');
+    if(!Premium.has('mastering')) return Premium.locked('mastering');
     const c = parseJ(json), steps = c.steps;
     if(!Array.isArray(steps)) return err('Zincirde adım yok');
     if(!steps.some(st => st && st.on !== false)) return err('Zincirde açık adım yok');
@@ -4032,7 +4034,7 @@ const AX = window.AX = {
       return {a:r[0], b:r[1]};
     });
   },
-  loudness: (a, b, target, ceilDb) => { if(!cur) return err('Proje açık değil'); const r = fullIfEmpty(a, b), sr = cur.sr;
+  loudness: (a, b, target, ceilDb) => { if(!Premium.has('mastering')) return Premium.locked('mastering'); if(!cur) return err('Proje açık değil'); const r = fullIfEmpty(a, b), sr = cur.sr;
     return startJob('loudness', 'Ses yüksekliği eşitleniyor', async () => {
       const U = await D.loudness(cur.edl(), r[0], r[1], sr, 1, f => prog(0.35 * f));
       if(!isFinite(U.integrated)) throw new Error('Ölçülecek kadar ses yok (en az 0,4 sn konuşma gerekli)');
