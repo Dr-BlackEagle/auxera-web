@@ -708,6 +708,12 @@ input[type=range]::-webkit-slider-thumb{width:24px;height:24px;margin-top:-10px}
 .seg.g2 button.wide{grid-column:1/-1}
 .ptag.in{position:static;display:inline-block;margin-left:6px;vertical-align:1px}
 .pbox{display:flex;gap:12px;align-items:flex-start;padding:12px;border-radius:14px;background:rgba(255,196,77,.08);border:1px solid rgba(255,196,77,.35);line-height:1.5}
+.pfeat{list-style:none;margin:14px 0 10px;padding:0;display:grid;gap:8px}
+.pfeat li{display:flex;gap:10px;align-items:center}
+.pfeat .ic{width:18px;height:18px;color:var(--wave)}
+.pkod{display:flex;gap:8px}
+.pkod .field{flex:1;min-width:0;text-transform:uppercase;user-select:text;-webkit-user-select:text}
+.pkod .btn{flex:none;width:auto;padding-inline:20px}
 .pbox>.ic{color:var(--amber);width:26px;height:26px;margin-top:1px}
 
 /* ===== 0.9.0: müzik izi (tek iz, çok parça), dalga yanı görünüm şeridi, telefonda tek satır araçlar ===== */
@@ -1217,7 +1223,8 @@ function loadSettings(){ S.settings = J(AX.settings()) || {}; }
 // görünmez. Kilitli özellik listesi tek yerde; motorun {"ok":false,"premium":"<özellik>"} yanıtı da aynı sayfayı açar.
 // =====================================================================================
 const PREMIUM_FEATURES = {
-  altlik:'Müzik izi',
+  altlik:'Müzik ekleme (Montaj)',
+  kulaklik:'Kayıtta kulaklıktan dinleme',
   zincirKaydet:'Kendi zincirini kaydetme',
   mmse:'Müzikal gürültüyü azaltma (MMSE)',
   wav32:'32-bit float dışa aktarma'
@@ -1235,13 +1242,45 @@ const Premium = {
   /** Motor yanıtı premium reddi ise sayfayı açar ve true döner. */
   reply(r){ if(r && r.ok===false && r.premium){ premiumSheet(r.premium); return true; } return false; }
 };
+/** Premium sayfası. AX.premium().site (üyelik sitesi) yoksa yalnız açıklama; Android'de satın alma Play'den geleceği için
+ *  bağlantı gösterilmez (site boş döner). f: kilitli özelliğe dokunulduysa adı üstte yazılır. */
 function premiumSheet(f){
   if(S.playing) stopPlay();
-  const name = PREMIUM_FEATURES[f] || 'Bu özellik';
-  openSheet('Premium', `<div class="pbox">${ic('star')}<div><b>${esc(name)}</b><br>Bu özellik Premium’da. Satın alma yakında.</div></div>
-    <div class="hint" style="margin-top:12px">Kayıtlarınız ve diğer tüm araçlar her zamanki gibi çalışır.</div>
-    <div class="btns"><button class="btn pri" id="pmOk">Tamam</button></div>`, null, true);
-  $('pmOk').onclick = closeSheet;
+  const st = Premium.st, name = PREMIUM_FEATURES[f];
+  if(!st.site){
+    openSheet('Premium', `<div class="pbox">${ic('star')}<div><b>${esc(name || 'Bu özellik')}</b><br>Bu özellik Premium’da. Satın alma yakında.</div></div>
+      <div class="hint" style="margin-top:12px">Kayıtlarınız ve diğer tüm araçlar her zamanki gibi çalışır.</div>
+      <div class="btns"><button class="btn pri" id="pmOk">Tamam</button></div>`, null, true);
+    $('pmOk').onclick = closeSheet; return;
+  }
+  const u = st.uyelik;
+  if(u && !f){
+    openSheet('Premium', `<div class="pbox">${ic('star')}<div><b>Premium etkin${u.test ? ' (sınama)' : ''}</b><br>${u.plan==='yillik' ? 'Yıllık' : 'Aylık'} plan · dönem sonu ${esc(new Date(u.donem).toLocaleDateString('tr-TR', {day:'numeric', month:'long', year:'numeric'}))}${u.kurucu ? '<br>Kurucu üye' : ''}</div></div>
+      <div class="btns"><button class="btn" id="pmRef">Üyeliği yenile</button><button class="btn pri" id="pmAcc">Hesabım</button></div>
+      <div class="btns" style="margin-top:8px"><button class="btn" id="pmDrop">Bu cihazdan kaldır</button></div>
+      <div class="hint" style="margin-top:12px">Üyelik denetimi günde en çok bir kez yapılır; internet yoksa Premium 14 güne kadar açık kalır. Ses dosyalarınız gönderilmez.</div>`, null, true);
+    $('pmRef').onclick = ()=>AX.premiumRefresh(); $('pmAcc').onclick = ()=>window.open(st.site+'/hesap.html', '_blank', 'noopener');
+    $('pmDrop').onclick = ()=>confirmDialog('Premium bu cihazdan kaldırılsın mı?', 'Üyeliğiniz sürer, projeleriniz silinmez. Hesabım sayfasından yeniden etkinleştirebilirsiniz.', 'Kaldır', ()=>{ AX.premiumDrop(); premiumChanged(); closeSheet(); });
+    return;
+  }
+  openSheet('Premium', `<div class="pbox">${ic('star')}<div>${name ? `<b>${esc(name)}</b><br>Bu özellik Premium’da.` : '<b>Auxera Premium</b><br>Müzik ve ileri araçlar.'}</div></div>
+    <ul class="pfeat">${Object.values(PREMIUM_FEATURES).map(x=>`<li>${ic('check')}<span>${esc(x)}</span></li>`).join('')}</ul>
+    <div class="hint">Kayıt, düzenleme, temizleme, WAV ve MP3 dışa aktarma ücretsizdir. Müzik eklediğiniz eski projeler açılır, çalar ve dışa aktarılır.</div>
+    <div class="btns"><button class="btn pri" id="pmGo">Planları gör</button></div>
+    <div class="row"><label for="pmKod">Etkinleştirme kodu</label></div>
+    <div class="pkod"><input class="field" id="pmKod" maxlength="14" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXXX-XXXXX"><button class="btn" id="pmAct">Etkinleştir</button></div>
+    <div class="hint" id="pmMsg" role="status">Kodu, üye olduktan sonra Hesabım sayfasından alırsınız.</div>`, null, true);
+  $('pmGo').onclick = ()=>window.open(st.site+'/premium.html', '_blank', 'noopener');
+  $('pmAct').onclick = ()=>{ const r = J(AX.premiumActivate($('pmKod').value)); $('pmMsg').textContent = r && r.ok ? 'Etkinleştiriliyor…' : (r && r.error) || 'Etkinleştirilemedi'; $('pmAct').disabled = !!(r && r.ok); };
+  $('pmKod').onkeydown = e=>{ if(e.key==='Enter') $('pmAct').click(); };
+}
+function premiumChanged(){ Premium.load(); renderTools(); if(M.mt) mtRenderTools(); if(MonApi.ok()){ Mon.st = MonApi.state() || Mon.st; monPaint(); } }
+/** "premium" olayı: etkinleştirme ya da yenileme bitti. */
+function onPremium(d){
+  premiumChanged();
+  if(d.activated){ if($('shTitle').textContent==='Premium') closeSheet(); toast('Premium etkin'); }
+  else if(!d.ok){ if($('pmMsg') && $('sheet').classList.contains('on')){ $('pmMsg').textContent = d.error; $('pmAct').disabled = false; } else toast(d.error); }
+  else if($('pmRef') && $('sheet').classList.contains('on')){ premiumSheet(); toast(d.unlocked ? 'Üyelik güncel' : 'Etkin üyelik yok'); }
 }
 
 // =====================================================================================
@@ -3785,6 +3824,8 @@ function openSettings(keepTab){
     ${(()=>{ const o = J(AX.storage()) || {}; if(!o.store) return '';
       return `<div class="set-sec">Depolama</div><div class="hint" style="margin-top:6px">Kayıtlar bu tarayıcıda ${o.store==='opfs' ? 'özel dosya sisteminde (OPFS)' : 'IndexedDB veritabanında'} saklanıyor${o.persisted ? ' · kalıcı depolama izni verildi (tarayıcı yer açmak için silmez)' : ' · kalıcı depolama izni yok: tarayıcı yer darlığında silebilir; önemli kayıtları dışa aktarın'}.<br>Kullanılan ${fmtBytes(o.used||0)} · boş ${fmtBytes(o.free||0)}${o.project!=null ? ` · açık proje ${fmtBytes(o.project)} (bellekte ${fmtBytes(o.mem||0)})` : ''}.</div>`; })()}
     </div>
+    ${Premium.st.site && (Premium.st.enabled || Premium.st.uyelik) ? `<div class="set-sec">Üyelik</div>
+    ${row('Premium', Premium.st.uyelik ? 'Etkin' : 'Ücretsiz sürüm', '<button class="btn" id="sPm">'+(Premium.st.uyelik ? 'Ayrıntı' : 'Premium’a bak')+'</button>')}` : ''}
     ${Premium.st.testToggle ? `<div class="set-sec">Geliştirici</div>
     ${row('Geliştirici: Premium katmanını sına', 'Yalnızca test yapısında. Açıkken Premium özellikleri kilitli görünür; satın alma yok.', sw('sPrem', !!(Premium.st.testOn != null ? Premium.st.testOn : Premium.st.enabled)))}` : ''}
     <div class="set-sec">Hakkında</div>
@@ -3812,6 +3853,7 @@ function openSettings(keepTab){
   $('sReset').onclick = ()=>confirmDialog('Ayarlar sıfırlansın mı?', 'Kayıt, gürültü ve ekran ayarları ilk hâline döner. Kayıtlarınız, kendi hazır ayarlarınız ve zincirleriniz etkilenmez.', 'Sıfırla', ()=>{ const keep = {}; ['fxUser','fxChains'].forEach(k=>{ if(S.settings[k]) keep[k] = S.settings[k]; }); S.settings = J(AX.resetSettings()) || {}; if(Object.keys(keep).length){ AX.setSettings(JSON.stringify(keep)); Object.assign(S.settings, keep); } closeSheet(); setTimeout(()=>openSettings(true), 250); toast('Ayarlar varsayılana döndü'); });
   $('sLow').onclick = e=>{ const on = !e.currentTarget.classList.contains('on'); e.currentTarget.classList.toggle('on', on); save({lowCut:on}); };
   $('sSnap').onclick = e=>{ const on = !e.currentTarget.classList.contains('on'); e.currentTarget.classList.toggle('on', on); save({zeroSnap:on}); };
+  if($('sPm')) $('sPm').onclick = ()=>premiumSheet();
   if($('sPrem')) $('sPrem').onclick = e=>{ const el = e.currentTarget, on = !el.classList.contains('on');
     const r = AX.premiumTest ? J(AX.premiumTest(on)) : {ok:false};
     if(r && r.ok===false){ toast((r && r.error) || 'Değiştirilemedi'); return; }
@@ -4768,6 +4810,7 @@ window.AXev = function(type, d){
   try{
     if(type==='lat') onLat(d); else
     if(type==='monitor') monOnEvent(d); else
+    if(type==='premium') onPremium(d); else
     if(type==='job') onJob(d);
     else if(type==='play'){ if(d.end){ if(M.playing){ M.playing=false; mtStop(); } S.playing=false; S.ppos=-1; setPlayIcon(); abUpd(false); draw(); } }
     else if(type==='rec') recFinished(d);
@@ -4866,6 +4909,7 @@ $('rvMonV').oninput = e=>monGain('voice', +e.target.value);
 const monTake = r=>{ if(r && r.ok !== false && r.mode) Mon.st = r; else Mon.st = MonApi.state() || Mon.st; };
 function monApply(o, after){
   const r = MonApi.set(o);
+  if(Premium.reply(r)) return r;
   if(!r || r.ok === false) toast((r && r.error) || 'Kulaklık ayarı uygulanamadı', 3600);
   monTake(r);
   if(o.mode && r && r.ok !== false) Mon.unplugged = false;
@@ -5063,6 +5107,12 @@ renderTools();
   if(S.settings.aaFellBack){ AX.setSettings(JSON.stringify({aaFellBack:false})); S.settings.aaFellBack = false;
     setTimeout(()=>toast('AAudio ses motoru bu telefonda iki kez sorun çıkardı; Klasik motora geçildi. Ayarlar’dan yeniden açabilirsiniz.', 6000), 1500); }
 })();
+// Hesabım sayfasındaki "Uygulamada aç": adres #lisans=KOD ile gelir. Kod tek kullanımlıktır, adresten hemen silinir.
+if(AX.premiumActivate && Premium.st.site){
+  const take = ()=>{ const m = /^#lisans=([0-9A-Za-z-]{10,14})$/.exec(location.hash); if(!m) return;
+    history.replaceState(null, '', location.pathname + location.search); AX.premiumActivate(m[1]); };
+  take(); addEventListener('hashchange', take); AX.premiumStart();
+}
 </script>
 <script>AX.ready.then(()=>{const m=document.getElementById('appMain');const x=document.createElement('script');x.textContent=m.textContent;m.remove();document.body.appendChild(x);});</script>
 <script>history.pushState({ax:1},"");addEventListener("popstate",()=>{try{window.AXback&&window.AXback()}catch(e){}history.pushState({ax:1},"");});</script>

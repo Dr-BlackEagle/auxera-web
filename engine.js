@@ -764,21 +764,85 @@ function playReader(p){
   const m = new BedMix(p.edl(), 0, p.bed, p.sources, p.sr, false); m.listen = p.bedListen; return m;
 }
 
-// ---- premium (0.8.0: KAPALI). Web: the layer is off; ?premiumtest=1 shows the developer test toggle (like the
-// "Auxera Test" build), which turns the layer on in its locked state. Nothing is ever purchasable.
-const PREMIUM_FEATURES = ['altlik', 'zincirKaydet', 'mmse', 'wav32'];
+// ---- premium (0.12.0). The layer is on when PREMIUM_ON is true (sales open) or, for trying it out, with
+// ?premiumtest=1 + the developer switch. Membership lives on UYELIK.site; the app only holds a signed licence
+// (ECDSA P-256, checked with the public key below) and an opaque renewal key. No audio ever leaves the device.
+// Empty UYELIK.site = no membership server yet: nothing is shown and nothing is contacted.
+const PREMIUM_ON = false;
+const UYELIK = {site:'', anahtar:''};
+const PREMIUM_FEATURES = ['altlik', 'kulaklik', 'zincirKaydet', 'mmse', 'wav32'];
 const PREMIUM_TEST = (() => { try { return /[?&]premiumtest=1(&|$)/.test(location.search); } catch(e){ return false; } })();
 const lsGet = k => { try { return localStorage.getItem(k); } catch(e){ return null; } };
+const lsSet = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch(e){} };
+const LIC_KEY = 'ax_lisans', LIC_RENEW = 864e5;
+const Licence = {
+  d: null, bad: false,       // d = {lisans, yenileme, p: payload}; bad = signature did not verify
+  b64: s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)),
+  read(){
+    this.d = null; this.bad = false;
+    if(!UYELIK.site) return;
+    try { const o = JSON.parse(lsGet(LIC_KEY)); const p = JSON.parse(new TextDecoder().decode(this.b64(o.lisans.split('.')[0])));
+      if(p && p.v === 1) this.d = {lisans:o.lisans, yenileme:o.yenileme, p}; } catch(e){}
+  },
+  valid(){ return !!this.d && !this.bad && Date.now() < this.d.p.exp; },
+  async verify(text){
+    const [g, i] = String(text).split('.');
+    const k = await crypto.subtle.importKey('spki', this.b64(UYELIK.anahtar), {name:'ECDSA', namedCurve:'P-256'}, false, ['verify']);
+    return crypto.subtle.verify({name:'ECDSA', hash:'SHA-256'}, k, this.b64(i || ''), new TextEncoder().encode(g));
+  },
+  async store(lisans, yenileme){
+    if(!await this.verify(lisans)) throw new Error('Lisans doğrulanamadı');
+    lsSet(LIC_KEY, JSON.stringify({lisans, yenileme})); this.read();
+  },
+  drop(){ lsSet(LIC_KEY, null); this.d = null; },
+  async post(ad, g){
+    const r = await fetch(UYELIK.site + '/api/' + ad, {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(g), credentials:'omit'});
+    let j = {}; try { j = await r.json(); } catch(e){}
+    return {kod:r.status, j};
+  },
+  /** at start-up and on demand: checks the signature, then renews at most once a day. Offline = keep what we have. */
+  async refresh(force){
+    if(!this.d) return;
+    const was = this.valid();
+    try { this.bad = !await this.verify(this.d.lisans); } catch(e){ this.bad = true; }
+    const c = this.d;
+    if(!this.bad && (force || Date.now() - c.p.iat > LIC_RENEW || Date.now() > c.p.exp)){
+      try {
+        const r = await this.post('yenile', {yenileme:c.yenileme});
+        if(this.d !== c) return;
+        if(r.kod === 200) await this.store(r.j.lisans, c.yenileme);
+        else if(r.kod === 410 || r.kod === 403) this.drop();   // device removed or membership over
+      } catch(e){}
+    }
+    if(force || was !== this.valid()) emit('premium', {ok:true, unlocked:this.valid()});
+  },
+  async activate(kod){
+    let e = 'İnternete bağlanılamadı. Bağlantınızı denetleyip yeniden deneyin.';
+    try {
+      const r = await this.post('etkinlestir', {kod, cihaz:deviceName()});
+      if(r.kod === 200){ e = 'Lisans doğrulanamadı'; await this.store(r.j.lisans, r.j.yenileme); emit('premium', {ok:true, activated:true, unlocked:this.valid()}); return; }
+      e = r.j.hata || 'Etkinleştirilemedi';
+    } catch(x){}
+    emit('premium', {ok:false, error:e, unlocked:this.valid()});
+  },
+};
+/** only a coarse label so the member can tell the devices apart on the account page */
+function deviceName(){
+  const u = navigator.userAgent, os = /iPhone|iPad/.test(u) ? 'iPhone/iPad' : /Android/.test(u) ? 'Android' : /Windows/.test(u) ? 'Windows' : /Mac OS/.test(u) ? 'Mac' : /Linux/.test(u) ? 'Linux' : 'Cihaz';
+  return os + ' · ' + (/Edg\//.test(u) ? 'Edge' : /Firefox\//.test(u) ? 'Firefox' : /Chrome\//.test(u) ? 'Chrome' : /Safari\//.test(u) ? 'Safari' : 'tarayıcı');
+}
 const Premium = {
   testOn(){ return PREMIUM_TEST && lsGet('ax_premium_test') === '1'; },
-  enabled(){ return this.testOn(); },
-  unlocked(){ return lsGet('ax_premium') === '1'; },
+  enabled(){ return PREMIUM_ON || this.testOn(); },
+  unlocked(){ return Licence.valid(); },
   has(f){ return !this.enabled() || this.unlocked(); },
-  state(){ const f = {}; for(const k of PREMIUM_FEATURES) f[k] = this.has(k);
-    return {enabled: this.enabled(), unlocked: this.unlocked(), features: f, testToggle: PREMIUM_TEST, testOn: this.testOn()}; },
-  setTest(on){ if(!PREMIUM_TEST) return err('Yalnızca test yapısında'); try { localStorage.setItem('ax_premium_test', on ? '1' : '0'); } catch(e){} return J({ok:true, premium: this.state()}); },
+  state(){ const f = {}, p = Licence.valid() ? Licence.d.p : null; for(const k of PREMIUM_FEATURES) f[k] = this.has(k);
+    return {enabled: this.enabled(), unlocked: this.unlocked(), features: f, testToggle: PREMIUM_TEST, testOn: this.testOn(), site: UYELIK.site,
+      uyelik: p ? {plan:p.plan, donem:p.donem, kurucu:!!p.kurucu, test:!!p.test} : null}; },
+  setTest(on){ if(!PREMIUM_TEST) return err('Yalnızca test yapısında'); lsSet('ax_premium_test', on ? '1' : '0'); return J({ok:true, premium: this.state()}); },
   locked: f => J({ok:false, premium:f, error:"Bu özellik Premium'a dahil"}),
 };
+Licence.read();
 
 // =====================================================================================
 // Project
@@ -2286,7 +2350,7 @@ let monConfirmed = false;
 const monLive = () => !!rec && !rec.testing;   // "Kulaklık takılı" confirmed in this page session (never stored)
 let monSes = null, monStopped = null, monFor = null;
 const monTaps = [];         // test hook: extra destinations of the monitor output (loopback in tools/wasm/webtest/kulaklik.js)
-const monMode = () => monModeOf(settings.monMode);
+const monMode = () => Premium.has('kulaklik') ? monModeOf(settings.monMode) : 'off';   // locked: the old choice is kept but not used
 const monGainSet = music => music ? monGainDb(settings.monMusicDb, MON_MUSIC_DEF) : monGainDb(settings.monVoiceDb, MON_VOICE_DEF);
 /** web: music only, and only once the user said headphones are plugged in */
 const monEffective = mode => mode === 'music' && monConfirmed ? 'music' : 'off';
@@ -2389,6 +2453,7 @@ function monSet(json){
   if('mode' in j){
     const want = monModeOf(jStr(j.mode, ''));
     if(want === 'both') return err(MON_BOTH_WEB);
+    if(want === 'music' && !Premium.has('kulaklik')) return Premium.locked('kulaklik');
     if(want === 'music' && !monConfirmed){ if(jBool(j.confirmed, false)) monConfirmed = true; else return err(MON_CONFIRM); }
     if(recording && want !== 'off' && !(s && s.active)) return err('Kayıt sürerken açılamaz');
     settings.monMode = want; saveSettings();
@@ -3110,7 +3175,7 @@ const AX = window.AX = {
     saveSettings(); } catch(e){} },
   resetSettings: () => { const intro = !!settings.introDone; settings = Object.assign({}, DEF, {introDone:intro}); saveSettings(); return J(settings); },
   busy: () => busy,
-  version: () => "web 0.11.0",
+  version: () => "web 0.12.0",
   hasMic: () => MIC.granted,
   askMic: () => {
     ctx();
@@ -3898,9 +3963,16 @@ const AX = window.AX = {
     for(let k = Math.min(idx, ops.length) - 1; k >= 0; k--) if(mtWarnMatch(ops[k], want)) return J({applied:true, label: ops[k].label});
     return J({applied:false, label:''});
   },
-  // ---- 0.8.0: premium layer (off on the web; ?premiumtest=1 = developer test toggle) ----
+  // ---- 0.8.0: premium layer (PREMIUM_ON / UYELIK at the top; ?premiumtest=1 = developer test toggle) ----
   premium: () => J(Premium.state()),
   premiumTest: on => Premium.setTest(!!on),
+  /** one-time code from the account page; answer: event "premium" {ok, activated?, error?, unlocked} */
+  premiumActivate: kod => { if(!UYELIK.site) return err('Üyelik henüz açılmadı'); if(!String(kod || '').trim()) return err('Kodu yazın'); Licence.activate(String(kod)); return J({ok:true}); },
+  /** the UI is up: check the signature and renew if due */
+  premiumStart: () => { Licence.refresh(false); },
+  premiumRefresh: () => { Licence.refresh(true); return J({ok:true}); },
+  /** forgets the membership on this device only; projects are untouched */
+  premiumDrop: () => { Licence.drop(); return J(Premium.state()); },
   previewAB: orig => { previewOrig = !!orig; },
   job: () => J({busy, label:busyLabel, p:progress}),
   cancelJob: () => { cancel = true; },
