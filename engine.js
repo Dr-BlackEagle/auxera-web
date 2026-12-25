@@ -770,7 +770,7 @@ function playReader(p){
 // Empty UYELIK.site = no membership server yet: nothing is shown and nothing is contacted.
 const PREMIUM_ON = false;
 const UYELIK = {site:'', anahtar:''};
-const PREMIUM_FEATURES = ['altlik', 'kulaklik', 'zincirKaydet', 'mmse', 'wav32'];
+const PREMIUM_FEATURES = ['teleprompter', 'bayrak', 'eq', 'dinamik', 'zincir', 'altlik', 'kulaklik', 'mmse', 'wav32'], FX_PREMIUM = {eq:'eq', comp:'dinamik', chain:'zincir'};
 const PREMIUM_TEST = (() => { try { return /[?&]premiumtest=1(&|$)/.test(location.search); } catch(e){ return false; } })();
 const lsGet = k => { try { return localStorage.getItem(k); } catch(e){ return null; } };
 const lsSet = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch(e){} };
@@ -3169,7 +3169,7 @@ let specLatest = 0;
 const AX = window.AX = {
   // ---- settings / platform ----
   settings: () => J(settings),
-  setSettings: j => { try { const o = JSON.parse(j); if('fxChains' in o && !Premium.has('zincirKaydet')) delete o.fxChains; Object.assign(settings, o);
+  setSettings: j => { try { const o = JSON.parse(j); if('fxChains' in o && !Premium.has('zincir')) delete o.fxChains; Object.assign(settings, o);
     if('dev' in o){ const d = MIC.devs[(+o.dev || 0) - 1]; settings.devId = d ? d.deviceId : ''; }
     if('ch' in o && MIC.node && MIC.node.port) MIC.node.port.postMessage({ch: settings.ch || 'mix'});
     saveSettings(); } catch(e){} },
@@ -3529,6 +3529,7 @@ const AX = window.AX = {
       return {f0};
     }); },
   preview: (op, a, b, paramsJson) => { if(!cur) return err('Proje açık değil'); const r = fullIfEmpty(a, b), sr = cur.sr, end = Math.min(r[1], r[0] + 8 * sr);
+    if(FX_PREMIUM[op] && !Premium.has(FX_PREMIUM[op])) return Premium.locked(FX_PREMIUM[op]);
     if(op === 'noiseReduce' && !Premium.has('mmse') && nrMmse(parseJ(paramsJson))) return Premium.locked('mmse');
     return startJob('preview', 'Önizleme hazırlanıyor', async () => {
       let prm = {}; try { prm = JSON.parse(paramsJson || '{}'); } catch(e){}
@@ -3572,8 +3573,8 @@ const AX = window.AX = {
       return J({ok:true, sr, f: Array.from(fr, v => Math.round(v * 10) / 10), db: Array.from(d, v => Math.round(v * 100) / 100)});
     } catch(e){ return err(e && e.message || String(e)); }
   },
-  eq: (a, b, json) => { const st = parseJ(json); st.t = 'eq'; try { flatBands(st.bands); } catch(e){ return err(e.message); } return fxJob('eq', 'EQ uygulanıyor', 'EQ', a, b, [st]); },
-  comp: (a, b, json) => { const st = parseJ(json); st.t = 'comp'; const ratio = dflt(st.ratio, 2);
+  eq: (a, b, json) => { if(!Premium.has('eq')) return Premium.locked('eq'); const st = parseJ(json); st.t = 'eq'; try { flatBands(st.bands); } catch(e){ return err(e.message); } return fxJob('eq', 'EQ uygulanıyor', 'EQ', a, b, [st]); },
+  comp: (a, b, json) => { if(!Premium.has('dinamik')) return Premium.locked('dinamik'); const st = parseJ(json); st.t = 'comp'; const ratio = dflt(st.ratio, 2);
     return fxJob('comp', 'Dinamik işleniyor', ratio > 1.001 ? 'Dinamik ' + ratio.toFixed(1).replace('.', ',') + ':1' : 'Dinamik (expander)', a, b, [st]); },
   deess: (a, b, json) => { const st = parseJ(json); st.t = 'deess'; return fxJob('deess', 'Sert S azaltılıyor', 'Sert S azaltma', a, b, [st]); },
   dcOffset: (a, b) => {
@@ -3605,6 +3606,7 @@ const AX = window.AX = {
   declip: (a, b, level) => fxJob('declip', 'Kırpılmalar onarılıyor', 'Kırpılma onarımı', a, b, [{t:'declip', level: +level || 0}]),
   hasDeclip: () => D.hasDeclip(),
   chain: (a, b, json) => {
+    if(!Premium.has('zincir')) return Premium.locked('zincir');
     const c = parseJ(json), steps = c.steps;
     if(!Array.isArray(steps)) return err('Zincirde adım yok');
     if(!steps.some(st => st && st.on !== false)) return err('Zincirde açık adım yok');
@@ -3980,7 +3982,8 @@ const AX = window.AX = {
   getScript: () => cur ? (cur.script || '') : '',
   setScript: t => {
     if(!cur) return err('Proje açık değil');
-    const nt = t || ''; if(nt !== cur.script){ cur.script = nt; cur.cues = []; }
+    const nt = t || ''; if(nt.trim() && nt !== cur.script && !Premium.has('teleprompter')) return Premium.locked('teleprompter');   // old text stays and can be cleared
+    if(nt !== cur.script){ cur.script = nt; cur.cues = []; }
     cur.save(); if(nt.trim()) try { localStorage.setItem('ax_last_script', nt); } catch(e){}
     return J({ok:true});
   },
@@ -3990,9 +3993,9 @@ const AX = window.AX = {
   lineAt: pos => cur ? cur.lineAt(Math.floor(pos)) : -1,
   keys: on => { keysOn = !!on; },
   // ---- marks ----
-  mark: () => { const r = rec; if(!r || !cur || r.testing) return; cur.marks.push([r.src.id, Math.max(0, r.src.len)]); },
+  mark: () => { const r = rec; if(!r || !cur || r.testing || !Premium.has('bayrak')) return; cur.marks.push([r.src.id, Math.max(0, r.src.len)]); },
   marks: () => J(cur ? cur.markPositions() : []),
-  addMark: pos => { if(cur && !rec){ cur.addMarkAt(Math.floor(pos)); cur.saveSoon(); } return AX.marks(); },
+  addMark: pos => { if(cur && !rec && Premium.has('bayrak')){ cur.addMarkAt(Math.floor(pos)); cur.saveSoon(); } return AX.marks(); },
   delMark: (pos, tol) => { if(cur){ cur.removeMarksNear(Math.floor(pos), Math.max(1, Math.floor(tol))); cur.saveSoon(); } return AX.marks(); },
   clearMarks: () => { if(cur){ cur.marks = []; cur.saveSoon(); } return AX.marks(); },
   markRegion: posD => {
