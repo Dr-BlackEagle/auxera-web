@@ -467,7 +467,7 @@
     <div class="seg" id="setTab"><button data-v="b">Temel</button><button data-v="a">Gelişmiş</button></div>
     <div id="setB">
     <div class="set-sec">Kayıt</div>
-    ${s("Giriş cihazı","USB mikrofon takınca Ayarlar’ı yeniden açın.",`<select class="field" id="sDev">${(()=>{const r=n.some(o=>o.id==t.dev)?t.dev:0;return i(0,"Otomatik",r)+n.map(o=>i(o.id,o.kind+(o.name?" · "+o.name:""),r)).join("")})()}</select>`)}
+    ${s("Giriş cihazı","Otomatik: USB ses kartı takılıysa onu kullanır. Yeni cihaz takınca Ayarlar’ı yeniden açın.",`<select class="field" id="sDev">${(()=>{const r=n.some(o=>o.id==t.dev)?t.dev:0;return i(0,"Otomatik",r)+n.map(o=>i(o.id,o.kind+(o.name?" · "+o.name:""),r)).join("")})()}</select>`)}
     ${s("Kayıttan önce seviye ekranı"+Premium.tag("gain",1),"Gain’i ayarlayıp sonra başlarsınız.",a("sPrep",prepOn()))}
     ${s("Hedef tepe aralığı"+Premium.tag("hedef",1),"Dalgada ve ölçerde sarı bant.",`<select class="field" id="sBand">${Premium.locked("hedef")?'<option value="off" selected>Kapalı</option>':i("off","Kapalı",t.band)}${[["-12,-6","−12 … −6 dB"],["-9,-6","−9 … −6 dB"],["-6,-3","−6 … −3 dB"]].map(([r,o])=>i(r,o,Premium.locked("hedef")?"off":t.band||"-9,-6")).join("")}</select>`)}
     ${s("Geri sayım"+Premium.tag("gerisayim",1),"",`<select class="field" id="sCd">${i(0,"Yok",cdSec())}${i(3,"3 sn",cdSec())}${i(5,"5 sn",cdSec())}</select>`)}
